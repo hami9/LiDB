@@ -362,4 +362,21 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Additive in-memory UI filtering over existing bounded block-device rows (`MAX_DEVICES = 64`). `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
 
+## ADR-040 — End-to-end Network tab filtering, border-safe panel titles, and truthful Table row ranges (2026-12-01)
+
+**Status:** implemented in Task AG-24.
+
+**Context:** Prior filtering on `Tab 3` (`3: Network`) filtered only the `Sockets` subpanel and selected socket inspector while leaving `Interfaces`, `Routes`, the compact `Network Overview`, and Sections 2–3 of `format_network_detail` unfiltered. In addition, Table panels across `Tab 3` (`Interfaces`, `Routes`, `Sockets`) and `Tab 4` (`Events`) computed visible data capacity with `height.saturating_sub(2)` rather than `height.saturating_sub(3)` (omitting the header row; and `rows[1].height` rather than the `< 80`-width stacked subpanel height), causing range indicators like `Sockets 1..N of M` to overstate visible rows by 1, while long filter queries on Tabs 1, 3, and 4 could clip panel titles without border-width fallbacks.
+
+**Decision:**
+1. Add [`filter_matches_interface`](../apps/lidash/src/tui.rs) (matching name, operational state, MAC address, MTU, link speed, flags, and optional RX/TX throughput strings) and [`filter_matches_route`](../apps/lidash/src/tui.rs) (matching destination CIDR, gateway or `direct / on-link`, interface, address family, metric, and optional source prefix) reusing `contains_case_insensitive` and shared helper `interface_rates`.
+2. Filter `Interfaces` and `Routes` alongside `Sockets` across `draw_network` (both split tables and `<= 10` compact overview) and `format_network_detail` Sections 2–3 (`[matched/total matching "<q>"]` headers and explicit zero-match diagnostics when non-empty collections match nothing).
+3. Extract lazy border-aware [`pick_fitting_title`](../apps/lidash/src/tui.rs) (`area_width.saturating_sub(2)`) and [`collection_panel_title`](../apps/lidash/src/tui.rs), unifying title truncation fallbacks across `Metrics`, `Disk I/O`, `Interfaces`, `Routes`, `Sockets`, and `eBPF Events`, and wrap narrow empty-filter paragraphs consistently.
+4. Standardize visible Table data-row capacity on `panel_area.height.saturating_sub(3).max(1)` across `Interfaces`, `Routes`, `Sockets`, `Events`, and `Metrics` after computing each subpanel's actual `Rect` (`iface_area` / `route_area`).
+
+**Alternatives:** Filtering only `Sockets` on `Tab 3` forces operators investigating a specific NIC, VPN tunnel, or subnet (e.g., `wg0` or `10.0.0.`) to scan unfiltered interface and route tables alongside filtered sockets.
+
+**Migration / limits:** Additive in-memory UI filtering over already-bounded collections (`MAX_NETWORK_INTERFACES`, `MAX_NETWORK_ROUTES`, `MAX_NETWORK_SOCKETS`, `MAX_EBPF_EVENTS = 2048`). `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
+
+
 

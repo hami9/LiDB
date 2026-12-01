@@ -455,4 +455,33 @@ Next action: review/integrate the tested public Core PR, then select one focused
   - `python scripts/check_docs.py`: PASS (160 local links verified)
   - `python -m unittest discover -s tests/ci -p "test_*.py"`: PASS (23 tests in 27.912s)
 
+## 2026-12-01T16:22:50Z — Task AG-24: End-to-end Network tab filtering, border-safe panel titles, and truthful row ranges
+
+- **Metadata**:
+  - Branch: `agent/antigravity/ag-24-network-full-filter` (base: `main` at `8b95bde`, release `v0.0.22`)
+  - Environment: Windows host (`cargo fmt`, `cargo clippy`, `cargo test`, Python doc/CI checks) plus cross-target Linux compilation (`clippy` for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`); native Linux CI/CodeQL pending PR execution.
+  - Changed files: `apps/lidash/src/tui.rs`, `apps/lidash/README.md`, `docs/DECISIONS.md` (ADR-040), `.AGENTS/STATE.md`, `.AGENTS/WORKLOG.md`.
+- **Summary**:
+  - Extended interactive `/` substring search across `Interfaces` and `Routes` on `Tab::Network` (`3: Network`) in `apps/lidash/src/tui.rs`:
+    - Imported `InterfaceRecord` and `RouteRecord`, added `filter_matches_interface` (matching name, oper state, MAC, MTU, speed, flags, and optional RX/TX rate strings) and `filter_matches_route` (matching destination CIDR, gateway or `direct / on-link`, interface, address family, metric, and optional source prefix) reusing `contains_case_insensitive`, and extracted shared helper `interface_rates`.
+    - Filtered `Interfaces` and `Routes` alongside `Sockets` across `draw_network` (both split tables and `<= 10` compact `Network Overview`) and `format_network_detail` Sections 2–3 (`[matched/total matching "<q>"]` headers and explicit zero-match diagnostics when non-empty collections match nothing).
+  - Extracted lazy border-aware [`pick_fitting_title`](../apps/lidash/src/tui.rs) (`area_width.saturating_sub(2)`) and [`collection_panel_title`](../apps/lidash/src/tui.rs), unifying title fallbacks across `Metrics`, `Disk I/O`, `Interfaces`, `Routes`, `Sockets`, and `eBPF Events`, and wrapped empty-filter messages cleanly on narrow screens.
+  - Standardized visible Table data-row capacity on `panel_area.height.saturating_sub(3).max(1)` (accounting for borders + header row) after computing actual subpanel `Rect`s (`iface_area` / `route_area` for `< 80`-width stacked splits, `rows[2]` for `Sockets`, and `rows[1]` for `eBPF Events`).
+  - Updated `HELP_TEXT`, `apps/lidash/README.md`, and recorded `ADR-040` in `docs/DECISIONS.md`.
+  - Expanded unit tests `filter_matching_metrics_sockets_and_ebpf_events`, `network_tab_scrolls_sockets_table` (verifying exact `Sockets 1..8 of 25` and `Sockets 11..18 of 25` bounds), and `tui_renders_search_prompt_and_filtered_tables_and_modals` (verifying simultaneous Interface/Route/Socket filtering across wide `120x30`, narrow stacked `70x30`, narrow `40x30` fallback titles, compact `80x10`, empty-collection filter consistency, zero-match, and detail modal views) (`134` workspace tests passing).
+- **Five-axis quality-gate review** (incorporating independent static review findings prior to commit):
+  1. Architecture & layering: Core crates (`lidb-core`, `lidb-collect`, `lidb-protocol`) unchanged; UI matchers, rate lookup (`interface_rates`), and title helpers (`pick_fitting_title`, `collection_panel_title`) live cleanly inside `apps/lidash/src/tui.rs`.
+  2. Safety, privacy & security: `#![forbid(unsafe_code)]` preserved; read-only in-memory substring matching over already-collected bounded topology/socket/event tables (`MAX_NETWORK_*`, `MAX_EBPF_EVENTS = 2048`), no new dependencies, disk writes, or privileges; replaced pre-existing missing error/drop `"0"` fallback in `format_network_detail` with `"-"` (Rule R04).
+  3. Linux runtime & hardware truthfulness: Verified compilation and fixture-backed tests on Windows host plus `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` cross-target `clippy`; no simulated fixture claimed as hardware Linux evidence; native Linux CI & CodeQL run on PR open.
+  4. Code quality & maintainability: Eliminated 3x duplicate RX/TX rate lookup (`interface_rates`), duplicate Interfaces/Routes title logic (`collection_panel_title`), compact overview `sock_desc` duplication (`count_status`), and repeated border-width ladders (`pick_fitting_title`), and fixed off-by-one `saturating_sub(2)` row-range overcounts; resolved all Medium/Low/Nit findings from independent `code-reviewer` (`9bc01266-bfb1-4030-a134-51c87ab46f96`) including empty-collection filter consistency (`Metrics`/`Sockets`), `metrics_end` reuse, missing error/drop `"-"` display, accurate `166` link count, and expanded edge-case tests.
+  5. Test & release gate coverage: Verified post-edit `cargo fmt`, `clippy` (host + both Linux targets), `134` workspace tests, `166` Markdown links, and `23` CI Python tests (`21.514s`); PR titled with `feat(tui):` targets patch release `v0.0.23` (`scripts/release/version.py`).
+- **Verification**:
+  - `cargo fmt --all -- --check`: PASS
+  - `cargo clippy --workspace --all-targets --locked -- -D warnings`: PASS
+  - `cargo clippy --target x86_64-unknown-linux-gnu --all-targets --locked -- -D warnings`: PASS
+  - `cargo clippy --target aarch64-unknown-linux-gnu --all-targets --locked -- -D warnings`: PASS
+  - `cargo test --workspace --locked --all-targets`: PASS (134 tests: 37 lidash lib, 0 lidash bin, 10 lidash cli, 52 lidb-collect, 33 lidb-core, 2 lidb-protocol)
+  - `python scripts/check_docs.py`: PASS (166 local links verified)
+  - `python -m unittest discover -s tests/ci -p "test_*.py"`: PASS (23 tests in 21.514s)
+
 

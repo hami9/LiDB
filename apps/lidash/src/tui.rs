@@ -10,8 +10,8 @@ use crossterm::{
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use lidb_core::{
-    EbpfLifecycleEvent, EbpfReport, MetricObservation, MetricState, MetricValue, NetworkReport,
-    Snapshot, SocketRecord, SourceAvailability,
+    EbpfLifecycleEvent, EbpfReport, InterfaceRecord, MetricObservation, MetricState, MetricValue,
+    NetworkReport, RouteRecord, Snapshot, SocketRecord, SourceAvailability,
 };
 use ratatui::{
     backend::CrosstermBackend,
@@ -121,6 +121,94 @@ fn filter_matches_metric(metric: &MetricObservation<MetricValue>, needle: &str) 
         || contains_case_insensitive(metric.source(), needle)
         || contains_case_insensitive(metric.unit().as_str(), needle)
         || contains_case_insensitive(&value_text(metric), needle)
+}
+
+/// Returns true if a network interface matches the filter query string.
+fn filter_matches_interface(
+    iface: &InterfaceRecord,
+    snapshot: Option<&Snapshot>,
+    needle: &str,
+) -> bool {
+    if contains_case_insensitive(iface.name(), needle)
+        || contains_case_insensitive(iface.oper_state().as_str(), needle)
+        || iface
+            .mac_address()
+            .is_some_and(|mac| contains_case_insensitive(mac, needle))
+        || iface
+            .flags()
+            .iter()
+            .any(|flag| contains_case_insensitive(flag, needle))
+    {
+        return true;
+    }
+    let mut buf = String::with_capacity(32);
+    if let Some(mtu) = iface.mtu() {
+        let _ = write!(buf, "{mtu}");
+        if contains_case_insensitive(&buf, needle) {
+            return true;
+        }
+    }
+    if let Some(speed) = iface.speed_mbps() {
+        buf.clear();
+        let _ = write!(buf, "{speed} Mbps");
+        if contains_case_insensitive(&buf, needle) {
+            return true;
+        }
+    }
+    if let Some(snap) = snapshot {
+        for dir in ["rx", "tx"] {
+            buf.clear();
+            let _ = write!(buf, "network.{}.{dir}.bytes_per_second", iface.name());
+            if let Some(obs) = find_metric(snap, &buf) {
+                if contains_case_insensitive(&format_metric_rate(obs), needle)
+                    || contains_case_insensitive(&value_text(obs), needle)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns true if a routing table entry matches the filter query string.
+fn filter_matches_route(route: &RouteRecord, needle: &str) -> bool {
+    if contains_case_insensitive(route.interface(), needle)
+        || contains_case_insensitive(route.family().as_str(), needle)
+    {
+        return true;
+    }
+    let mut buf = String::with_capacity(64);
+    let _ = write!(buf, "{}/{}", route.destination(), route.prefix_len());
+    if contains_case_insensitive(&buf, needle) {
+        return true;
+    }
+    let gw_text = match route.gateway() {
+        Some(gw) => {
+            buf.clear();
+            let _ = write!(buf, "{gw}");
+            buf.as_str()
+        }
+        None => "direct / on-link",
+    };
+    if contains_case_insensitive(gw_text, needle) {
+        return true;
+    }
+    if let Some(metric) = route.metric() {
+        buf.clear();
+        let _ = write!(buf, "{metric}");
+        if contains_case_insensitive(&buf, needle) {
+            return true;
+        }
+    }
+    if let (Some(src), Some(len)) = (route.source_prefix(), route.source_prefix_len()) {
+        buf.clear();
+        let _ = write!(buf, "{src}/{len}");
+        if contains_case_insensitive(&buf, needle) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Returns true if a socket record matches the filter query string.
@@ -557,6 +645,33 @@ impl View {
     }
 }
 
+/// Selects the first title candidate that fits inside `area_width`'s inner border columns.
+fn pick_fitting_title(
+    area_width: u16,
+    candidates: &[&dyn Fn() -> String],
+    fallback: &dyn Fn() -> String,
+) -> String {
+    let max_width = usize::from(area_width.saturating_sub(2));
+    for make in candidates {
+        let candidate = make();
+        if candidate.chars().count() <= max_width {
+            return candidate;
+        }
+    }
+    fallback()
+}
+
+/// Extracts formatted RX/TX byte-rate strings for a network interface, or `"-"`.
+fn interface_rates(name: &str, snapshot: Option<&Snapshot>) -> (String, String) {
+    let rx_rate = snapshot
+        .and_then(|s| find_metric(s, &format!("network.{name}.rx.bytes_per_second")))
+        .map_or_else(|| "-".to_owned(), format_metric_rate);
+    let tx_rate = snapshot
+        .and_then(|s| find_metric(s, &format!("network.{name}.tx.bytes_per_second")))
+        .map_or_else(|| "-".to_owned(), format_metric_rate);
+    (rx_rate, tx_rate)
+}
+
 /// Draws scrollable wrapped text inside a bordered block.
 fn draw_text(frame: &mut Frame<'_>, text: &str, title: &str, scroll: &mut u16, area: Rect) {
     let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
@@ -694,7 +809,7 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     }
     if view.help {
-        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\n/: interactive substring search filter across Metrics, Disk I/O, Sockets, and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
+        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
         let help_body = if area.width >= 96 {
             format!("{}\n\n{}", crate::config::ASCII_LOGO, HELP_TEXT)
         } else {
@@ -847,22 +962,27 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
         );
         return;
     }
-    if matched_metrics == 0 {
+    if total_metrics > 0 && matched_metrics == 0 {
         if let Some(q) = filter_label {
-            let title = format!(
-                " Metrics (0 of {total_metrics}) [Filter: \"{q}\"] | {}ns ",
-                update.snapshot.monotonic_ns()
+            let mono = update.snapshot.monotonic_ns();
+            let title = pick_fitting_title(
+                layout[1].width,
+                &[&|| format!(" Metrics (0 of {total_metrics}) [Filter: \"{q}\"] | {mono}ns ")],
+                &|| format!(" Metrics (0/{total_metrics}) "),
             );
             frame.render_widget(
                 Paragraph::new(format!(
                     "No metrics match filter \"{q}\" ({total_metrics} total metrics)."
                 ))
+                .wrap(Wrap { trim: true })
                 .block(Block::default().title(title).borders(Borders::ALL)),
                 layout[1],
             );
             return;
         }
     }
+    let metrics_data_cap = layout[1].height.saturating_sub(3).max(1) as usize;
+    let metrics_end = start.saturating_add(metrics_data_cap).min(matched_metrics);
     if area.width >= 90 {
         let rows = filtered_metrics.iter().skip(start).map(|metric| {
             Row::new(vec![
@@ -872,20 +992,31 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                 metric.source().to_owned(),
             ])
         });
+        let mono = update.snapshot.monotonic_ns();
         let title = match filter_label {
-            Some(q) => format!(
-                " Metrics {}..{} of {} [Filter: \"{q}\" ({matched_metrics}/{total_metrics} matched)] | {}ns ",
-                start.saturating_add(1),
-                (start + layout[1].height.saturating_sub(3) as usize).min(matched_metrics),
-                matched_metrics,
-                update.snapshot.monotonic_ns()
+            Some(q) => pick_fitting_title(
+                layout[1].width,
+                &[
+                    &|| {
+                        format!(
+                            " Metrics {}..{} of {matched_metrics} [Filter: \"{q}\" ({matched_metrics}/{total_metrics} matched)] | {mono}ns ",
+                            start.saturating_add(1),
+                            metrics_end
+                        )
+                    },
+                    &|| format!(" Metrics ({matched_metrics}/{total_metrics}) [Filter: \"{q}\"] "),
+                ],
+                &|| format!(" Metrics ({matched_metrics}/{total_metrics}) "),
             ),
             None => format!(
-                " Metrics {}..{} of {} | {}ns ",
-                if total_metrics == 0 { 0 } else { start.saturating_add(1) },
-                (start + layout[1].height.saturating_sub(3) as usize).min(total_metrics),
+                " Metrics {}..{} of {} | {mono}ns ",
+                if total_metrics == 0 {
+                    0
+                } else {
+                    start.saturating_add(1)
+                },
+                metrics_end,
                 total_metrics,
-                update.snapshot.monotonic_ns()
             ),
         };
         let table = Table::new(
@@ -921,12 +1052,21 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
             )));
             lines.push(Line::from(format!("source: {}", metric.source())));
         }
+        let mono = update.snapshot.monotonic_ns();
         let title = match filter_label {
-            Some(q) => format!(
-                " Metrics [Filter: \"{q}\" ({matched_metrics}/{total_metrics})] | {}ns ",
-                update.snapshot.monotonic_ns()
+            Some(q) => pick_fitting_title(
+                layout[1].width,
+                &[
+                    &|| {
+                        format!(
+                            " Metrics [Filter: \"{q}\" ({matched_metrics}/{total_metrics})] | {mono}ns "
+                        )
+                    },
+                    &|| format!(" Metrics ({matched_metrics}/{total_metrics}) [Filter: \"{q}\"] "),
+                ],
+                &|| format!(" Metrics ({matched_metrics}/{total_metrics}) "),
             ),
-            None => format!(" Metrics | {}ns ", update.snapshot.monotonic_ns()),
+            None => format!(" Metrics | {mono}ns "),
         };
         frame.render_widget(
             Paragraph::new(lines)
@@ -1322,7 +1462,7 @@ fn format_network_detail(
             ino,
             ns_desc
         );
-    } else if let Some(q) = filter_query {
+    } else if let Some(q) = filter_query.filter(|_| !sockets.is_empty()) {
         let _ = write!(
             detail,
             "--- Selected Socket ---\nNo network sockets match filter \"{q}\" ({} total sockets)",
@@ -1336,82 +1476,135 @@ fn format_network_detail(
 
     // Section 2: Network Interfaces Throughput & Errors
     if !ifaces.is_empty() {
-        detail.push_str("\n\n--- Network Interfaces Throughput & Errors ---");
-        for iface in ifaces {
-            let name = iface.name();
-            let rx_rate = find_metric(snapshot, &format!("network.{name}.rx.bytes_per_second"))
-                .map_or_else(|| "-".to_owned(), format_metric_rate);
-            let tx_rate = find_metric(snapshot, &format!("network.{name}.tx.bytes_per_second"))
-                .map_or_else(|| "-".to_owned(), format_metric_rate);
-            let rx_bytes = find_metric(snapshot, &format!("network.{name}.rx.bytes"))
-                .map_or_else(|| "-".to_owned(), value_text);
-            let tx_bytes = find_metric(snapshot, &format!("network.{name}.tx.bytes"))
-                .map_or_else(|| "-".to_owned(), value_text);
-            let rx_err = find_metric(snapshot, &format!("network.{name}.rx.errors"))
-                .map_or_else(|| "0".to_owned(), value_text);
-            let tx_err = find_metric(snapshot, &format!("network.{name}.tx.errors"))
-                .map_or_else(|| "0".to_owned(), value_text);
-            let rx_drop = find_metric(snapshot, &format!("network.{name}.rx.drops"))
-                .map_or_else(|| "0".to_owned(), value_text);
-            let tx_drop = find_metric(snapshot, &format!("network.{name}.tx.drops"))
-                .map_or_else(|| "0".to_owned(), value_text);
-            let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
-            let mac = iface.mac_address().map_or("-".into(), |m| m.to_string());
-            let speed = iface
-                .speed_mbps()
-                .map_or("-".into(), |s| format!("{s} Mbps"));
-            let flags = if iface.flags().is_empty() {
-                "-".to_string()
-            } else {
-                format!("<{}>", iface.flags().join(","))
-            };
-            let _ = write!(
-                detail,
-                "\n\nInterface: {}: state {}\nState: {}\nMTU: {}\nMAC: {}\nSpeed: {}\nFlags: {}\nRX Rate: {} (total: {} B, err: {}, drop: {})\nTX Rate: {} (total: {} B, err: {}, drop: {})",
-                name,
-                iface.oper_state().as_str(),
-                iface.oper_state().as_str(),
-                mtu,
-                mac,
-                speed,
-                flags,
-                rx_rate,
-                rx_bytes,
-                rx_err,
-                rx_drop,
-                tx_rate,
-                tx_bytes,
-                tx_err,
-                tx_drop,
-            );
+        let filtered_ifaces: Vec<&InterfaceRecord> = match filter_query {
+            Some(q) => ifaces
+                .iter()
+                .filter(|iface| filter_matches_interface(iface, Some(snapshot), q))
+                .collect(),
+            None => ifaces.iter().collect(),
+        };
+        match filter_query {
+            Some(q) => {
+                let _ = write!(
+                    detail,
+                    "\n\n--- Network Interfaces Throughput & Errors [{}/{} matching \"{q}\"] ---",
+                    filtered_ifaces.len(),
+                    ifaces.len()
+                );
+            }
+            None => detail.push_str("\n\n--- Network Interfaces Throughput & Errors ---"),
+        }
+        if filtered_ifaces.is_empty() {
+            if let Some(q) = filter_query {
+                let _ = write!(
+                    detail,
+                    "\nNo network interfaces match filter \"{q}\" ({} total interfaces)",
+                    ifaces.len()
+                );
+            }
+        } else {
+            for iface in filtered_ifaces {
+                let name = iface.name();
+                let (rx_rate, tx_rate) = interface_rates(name, Some(snapshot));
+                let rx_bytes = find_metric(snapshot, &format!("network.{name}.rx.bytes"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let tx_bytes = find_metric(snapshot, &format!("network.{name}.tx.bytes"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let rx_err = find_metric(snapshot, &format!("network.{name}.rx.errors"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let tx_err = find_metric(snapshot, &format!("network.{name}.tx.errors"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let rx_drop = find_metric(snapshot, &format!("network.{name}.rx.drops"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let tx_drop = find_metric(snapshot, &format!("network.{name}.tx.drops"))
+                    .map_or_else(|| "-".to_owned(), value_text);
+                let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
+                let mac = iface.mac_address().map_or("-".into(), |m| m.to_string());
+                let speed = iface
+                    .speed_mbps()
+                    .map_or("-".into(), |s| format!("{s} Mbps"));
+                let flags = if iface.flags().is_empty() {
+                    "-".to_string()
+                } else {
+                    format!("<{}>", iface.flags().join(","))
+                };
+                let _ = write!(
+                    detail,
+                    "\n\nInterface: {}: state {}\nState: {}\nMTU: {}\nMAC: {}\nSpeed: {}\nFlags: {}\nRX Rate: {} (total: {} B, err: {}, drop: {})\nTX Rate: {} (total: {} B, err: {}, drop: {})",
+                    name,
+                    iface.oper_state().as_str(),
+                    iface.oper_state().as_str(),
+                    mtu,
+                    mac,
+                    speed,
+                    flags,
+                    rx_rate,
+                    rx_bytes,
+                    rx_err,
+                    rx_drop,
+                    tx_rate,
+                    tx_bytes,
+                    tx_err,
+                    tx_drop,
+                );
+            }
         }
     }
 
     // Section 3: Active Routing Table
     if !routes.is_empty() {
-        let _ = write!(
-            detail,
-            "\n\n--- Active Routing Table ({} routes) ---",
-            routes.len()
-        );
-        for (i, route) in routes.iter().enumerate() {
-            let dst = format!("{}/{}", route.destination(), route.prefix_len());
-            let gw = route
-                .gateway()
-                .map_or("direct / on-link".into(), |g| g.to_string());
-            let iface = route.interface();
-            let metric = route.metric().map_or("-".into(), |m| m.to_string());
-            let family = route.family().as_str();
-            let _ = write!(
-                detail,
-                "\n[{}] {} via {} dev {} metric {} ({})",
-                i + 1,
-                dst,
-                gw,
-                iface,
-                metric,
-                family
-            );
+        let filtered_routes: Vec<&RouteRecord> = match filter_query {
+            Some(q) => routes
+                .iter()
+                .filter(|route| filter_matches_route(route, q))
+                .collect(),
+            None => routes.iter().collect(),
+        };
+        match filter_query {
+            Some(q) => {
+                let _ = write!(
+                    detail,
+                    "\n\n--- Active Routing Table [{}/{} matching \"{q}\"] ---",
+                    filtered_routes.len(),
+                    routes.len()
+                );
+            }
+            None => {
+                let _ = write!(
+                    detail,
+                    "\n\n--- Active Routing Table ({} routes) ---",
+                    routes.len()
+                );
+            }
+        }
+        if filtered_routes.is_empty() {
+            if let Some(q) = filter_query {
+                let _ = write!(
+                    detail,
+                    "\nNo routes match filter \"{q}\" ({} total routes)",
+                    routes.len()
+                );
+            }
+        } else {
+            for (i, route) in filtered_routes.iter().enumerate() {
+                let dst = format!("{}/{}", route.destination(), route.prefix_len());
+                let gw = route
+                    .gateway()
+                    .map_or("direct / on-link".into(), |g| g.to_string());
+                let iface = route.interface();
+                let metric = route.metric().map_or("-".into(), |m| m.to_string());
+                let family = route.family().as_str();
+                let _ = write!(
+                    detail,
+                    "\n[{}] {} via {} dev {} metric {} ({})",
+                    i + 1,
+                    dst,
+                    gw,
+                    iface,
+                    metric,
+                    family
+                );
+            }
         }
     } else {
         detail.push_str("\n\n--- Active Routing Table ---\nNo routes observed");
@@ -1610,17 +1803,15 @@ fn draw_disk_io_panel(
         return;
     }
 
-    let max_title_width = usize::from(area.width.saturating_sub(2));
     if filtered_disks.is_empty() {
         let total_all = all_disks.len();
         let noun = device_noun(total_all);
         let q = filter_query.unwrap_or("");
-        let full_title = format!(" Disk I/O (0 of {total_all}) [Filter: \"{q}\"] ");
-        let title = if full_title.chars().count() <= max_title_width {
-            full_title
-        } else {
-            format!(" Disk I/O (0/{total_all}) ")
-        };
+        let title = pick_fitting_title(
+            area.width,
+            &[&|| format!(" Disk I/O (0 of {total_all}) [Filter: \"{q}\"] ")],
+            &|| format!(" Disk I/O (0/{total_all}) "),
+        );
         let msg = format!("No block devices match filter \"{q}\" ({total_all} total {noun})");
         frame.render_widget(
             Paragraph::new(msg)
@@ -1643,54 +1834,49 @@ fn draw_disk_io_panel(
         DiskRateStatus::Unavailable("rate denied") => (" [rate denied]", " [denied]"),
         DiskRateStatus::Unavailable(_) => (" [rate unavailable]", " [no rate]"),
     };
+    let noun = device_noun(total);
     let title = if let Some(q) = filter_query {
         let range_or_count = if total > visible_cap || start > 0 {
             format!("{}..{} of {total}", start + 1, end)
         } else {
-            let noun = device_noun(total);
             format!("({total} {noun})")
         };
-        let full = format!(
-            " Disk I/O {range_or_count} (/proc/diskstats) [Filter: \"{q}\" ({total}/{total_all} matched)]{rate_tag} "
-        );
-        if full.chars().count() <= max_title_width {
-            full
-        } else {
-            let medium = format!(
-                " Disk I/O {range_or_count} [Filter: \"{q}\" ({total}/{total_all} matched)]{short_tag} "
-            );
-            if medium.chars().count() <= max_title_width {
-                medium
-            } else {
-                let compact =
-                    format!(" Disk I/O ({total}/{total_all}) [Filter: \"{q}\"]{short_tag} ");
-                if compact.chars().count() <= max_title_width {
-                    compact
-                } else {
-                    format!(" Disk I/O ({total}/{total_all}){short_tag} ")
-                }
-            }
-        }
+        pick_fitting_title(
+            area.width,
+            &[
+                &|| {
+                    format!(" Disk I/O {range_or_count} (/proc/diskstats) [Filter: \"{q}\" ({total}/{total_all} matched)]{rate_tag} ")
+                },
+                &|| {
+                    format!(" Disk I/O {range_or_count} [Filter: \"{q}\" ({total}/{total_all} matched)]{short_tag} ")
+                },
+                &|| format!(" Disk I/O ({total}/{total_all}) [Filter: \"{q}\"]{short_tag} "),
+            ],
+            &|| format!(" Disk I/O ({total}/{total_all}){short_tag} "),
+        )
     } else {
-        let full_title = if total > visible_cap || start > 0 {
-            format!(
-                " Disk I/O {}..{} of {} (/proc/diskstats){rate_tag} ",
-                start + 1,
-                end,
-                total
-            )
-        } else {
-            let noun = device_noun(total);
-            format!(" Disk I/O ({total} {noun}, /proc/diskstats){rate_tag} ")
-        };
-        if full_title.chars().count() <= max_title_width {
-            full_title
-        } else if total > visible_cap || start > 0 {
-            format!(" Disk I/O {}..{} of {}{short_tag} ", start + 1, end, total)
-        } else {
-            let noun = device_noun(total);
-            format!(" Disk I/O ({total} {noun}){short_tag} ")
-        }
+        pick_fitting_title(
+            area.width,
+            &[&|| {
+                if total > visible_cap || start > 0 {
+                    format!(
+                        " Disk I/O {}..{} of {} (/proc/diskstats){rate_tag} ",
+                        start + 1,
+                        end,
+                        total
+                    )
+                } else {
+                    format!(" Disk I/O ({total} {noun}, /proc/diskstats){rate_tag} ")
+                }
+            }],
+            &|| {
+                if total > visible_cap || start > 0 {
+                    format!(" Disk I/O {}..{} of {}{short_tag} ", start + 1, end, total)
+                } else {
+                    format!(" Disk I/O ({total} {noun}){short_tag} ")
+                }
+            },
+        )
     };
 
     let (headers, widths, table_rows): (Vec<&str>, Vec<Constraint>, Vec<Row>) = if area.width >= 70
@@ -2065,6 +2251,57 @@ fn draw_cpu_mem(
     }
 }
 
+/// Builds a border-safe title for a non-scrolled collection subpanel (Interfaces or Routes).
+fn collection_panel_title(
+    kind: &str,
+    area_width: u16,
+    shown: usize,
+    matched: usize,
+    total: usize,
+    filter_query: Option<&str>,
+) -> String {
+    if total == 0 {
+        return format!(" {kind} (0) ");
+    }
+    if matched == 0 {
+        let q = filter_query.unwrap_or("");
+        return pick_fitting_title(
+            area_width,
+            &[&|| format!(" {kind} (0 of {total}) [Filter: \"{q}\"] ")],
+            &|| format!(" {kind} (0/{total}) "),
+        );
+    }
+    if let Some(q) = filter_query {
+        return pick_fitting_title(
+            area_width,
+            &[
+                &|| {
+                    if matched > shown {
+                        format!(
+                            " {kind} (showing {shown} of {matched}) [Filter: \"{q}\" ({matched}/{total} matched)] "
+                        )
+                    } else {
+                        format!(
+                            " {kind} ({matched}) [Filter: \"{q}\" ({matched}/{total} matched)] "
+                        )
+                    }
+                },
+                &|| format!(" {kind} ({matched}/{total}) [Filter: \"{q}\"] "),
+            ],
+            &|| format!(" {kind} ({matched}/{total}) "),
+        );
+    }
+    if total > shown {
+        pick_fitting_title(
+            area_width,
+            &[&|| format!(" {kind} (showing {shown} of {total}) ")],
+            &|| format!(" {kind} ({shown}/{total}) "),
+        )
+    } else {
+        format!(" {kind} ({total}) ")
+    }
+}
+
 /// Renders the dedicated Network overview dashboard tab.
 fn draw_network(
     frame: &mut Frame<'_>,
@@ -2082,6 +2319,28 @@ fn draw_network(
         );
         return;
     };
+
+    let ifaces = report.interfaces();
+    let filtered_ifaces: Vec<&InterfaceRecord> = match filter_query {
+        Some(q) => ifaces
+            .iter()
+            .filter(|iface| filter_matches_interface(iface, snapshot, q))
+            .collect(),
+        None => ifaces.iter().collect(),
+    };
+    let iface_count = filtered_ifaces.len();
+    let total_iface_count = ifaces.len();
+
+    let routes = report.routes();
+    let filtered_routes: Vec<&RouteRecord> = match filter_query {
+        Some(q) => routes
+            .iter()
+            .filter(|route| filter_matches_route(route, q))
+            .collect(),
+        None => routes.iter().collect(),
+    };
+    let route_count = filtered_routes.len();
+    let total_route_count = routes.len();
 
     let sockets = report.sockets();
     let filtered_sockets: Vec<&SocketRecord> = match filter_query {
@@ -2113,22 +2372,18 @@ fn draw_network(
     );
 
     if area.height <= 10 {
-        let sock_desc = match filter_query {
-            Some(q) => format!(
-                "{socket_count}/{total_socket_count} matching \"{q}\" ({})",
-                report.sockets_status().as_str()
-            ),
-            None => format!(
-                "{total_socket_count} ({})",
-                report.sockets_status().as_str()
-            ),
-        };
+        let count_status =
+            |matched: usize, total: usize, status: &SourceAvailability| match filter_query {
+                Some(q) if total > 0 => {
+                    format!("{matched}/{total} matching \"{q}\" ({})", status.as_str())
+                }
+                _ => format!("{total} ({})", status.as_str()),
+            };
+        let ifaces_desc = count_status(iface_count, total_iface_count, report.interfaces_status());
+        let routes_desc = count_status(route_count, total_route_count, report.routes_status());
+        let sock_desc = count_status(socket_count, total_socket_count, report.sockets_status());
         let text = format!(
-            "Ifaces: {} ({}) │ Routes: {} ({})\nSockets: {sock_desc}\n{ns_desc}",
-            report.interfaces().len(),
-            report.interfaces_status().as_str(),
-            report.routes().len(),
-            report.routes_status().as_str(),
+            "Ifaces: {ifaces_desc} │ Routes: {routes_desc}\nSockets: {sock_desc}\n{ns_desc}"
         );
         frame.render_widget(
             Paragraph::new(text).wrap(Wrap { trim: true }).block(
@@ -2155,186 +2410,201 @@ fn draw_network(
     );
     frame.render_widget(summary_widget, rows[0]);
 
-    let iface_inner_height = rows[1].height.saturating_sub(2) as usize;
-    let iface_width = if rows[1].width >= 80 {
-        rows[1].width / 2
-    } else {
-        rows[1].width
-    };
-
-    let (headers, widths, iface_rows): (Vec<&str>, Vec<Constraint>, Vec<Row>) = if iface_width >= 60
-    {
-        (
-            vec!["Name", "State", "MTU", "RX Rate", "TX Rate"],
-            vec![
-                Constraint::Percentage(22),
-                Constraint::Percentage(16),
-                Constraint::Percentage(14),
-                Constraint::Percentage(24),
-                Constraint::Percentage(24),
-            ],
-            report
-                .interfaces()
-                .iter()
-                .take(iface_inner_height.max(1))
-                .map(|iface| {
-                    let name = iface.name();
-                    let rx_rate = snapshot
-                        .and_then(|s| {
-                            find_metric(s, &format!("network.{name}.rx.bytes_per_second"))
-                        })
-                        .map_or_else(|| "-".to_owned(), format_metric_rate);
-                    let tx_rate = snapshot
-                        .and_then(|s| {
-                            find_metric(s, &format!("network.{name}.tx.bytes_per_second"))
-                        })
-                        .map_or_else(|| "-".to_owned(), format_metric_rate);
-                    let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
-                    Row::new(vec![
-                        name.to_string(),
-                        iface.oper_state().as_str().to_string(),
-                        mtu,
-                        rx_rate,
-                        tx_rate,
-                    ])
-                })
-                .collect(),
-        )
-    } else {
-        (
-            vec!["Name", "State", "RX Rate", "TX Rate"],
-            vec![
-                Constraint::Percentage(28),
-                Constraint::Percentage(20),
-                Constraint::Percentage(26),
-                Constraint::Percentage(26),
-            ],
-            report
-                .interfaces()
-                .iter()
-                .take(iface_inner_height.max(1))
-                .map(|iface| {
-                    let name = iface.name();
-                    let rx_rate = snapshot
-                        .and_then(|s| {
-                            find_metric(s, &format!("network.{name}.rx.bytes_per_second"))
-                        })
-                        .map_or_else(|| "-".to_owned(), format_metric_rate);
-                    let tx_rate = snapshot
-                        .and_then(|s| {
-                            find_metric(s, &format!("network.{name}.tx.bytes_per_second"))
-                        })
-                        .map_or_else(|| "-".to_owned(), format_metric_rate);
-                    Row::new(vec![
-                        name.to_string(),
-                        iface.oper_state().as_str().to_string(),
-                        rx_rate,
-                        tx_rate,
-                    ])
-                })
-                .collect(),
-        )
-    };
-
-    let iface_title = if report.interfaces().len() > iface_rows.len() {
-        format!(
-            " Interfaces (showing {} of {}) ",
-            iface_rows.len(),
-            report.interfaces().len()
-        )
-    } else {
-        format!(" Interfaces ({}) ", report.interfaces().len())
-    };
-    let iface_block = Block::default().title(iface_title).borders(Borders::ALL);
-
-    let iface_table = Table::new(iface_rows, widths)
-        .header(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)))
-        .block(iface_block);
-
-    let route_rows: Vec<Row> = report
-        .routes()
-        .iter()
-        .take(iface_inner_height.max(1))
-        .map(|route| {
-            let dst = format!("{}/{}", route.destination(), route.prefix_len());
-            let gw = route.gateway().map_or("-".into(), |g| g.to_string());
-            let iface = route.interface().to_string();
-            let metric = route.metric().map_or("-".into(), |m| m.to_string());
-            Row::new(vec![dst, gw, iface, metric])
-        })
-        .collect();
-
-    let route_title = if report.routes().len() > route_rows.len() {
-        format!(
-            " Routes (showing {} of {}) ",
-            route_rows.len(),
-            report.routes().len()
-        )
-    } else {
-        format!(" Routes ({}) ", report.routes().len())
-    };
-    let route_block = Block::default().title(route_title).borders(Borders::ALL);
-
-    let route_table = Table::new(
-        route_rows,
-        [
-            Constraint::Percentage(40),
-            Constraint::Percentage(30),
-            Constraint::Percentage(18),
-            Constraint::Percentage(12),
-        ],
-    )
-    .header(
-        Row::new(["Destination", "Gateway", "Iface", "Metric"])
-            .style(Style::default().add_modifier(Modifier::BOLD)),
-    )
-    .block(route_block);
-
-    if rows[1].width >= 80 {
+    let (iface_area, route_area) = if rows[1].width >= 80 {
         let cols = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
             .split(rows[1]);
-        frame.render_widget(iface_table, cols[0]);
-        frame.render_widget(route_table, cols[1]);
+        (cols[0], cols[1])
     } else {
         let split_rows = Layout::vertical([Constraint::Percentage(50), Constraint::Percentage(50)])
             .split(rows[1]);
-        frame.render_widget(iface_table, split_rows[0]);
-        frame.render_widget(route_table, split_rows[1]);
+        (split_rows[0], split_rows[1])
+    };
+    let iface_data_cap = iface_area.height.saturating_sub(3).max(1) as usize;
+    let route_data_cap = route_area.height.saturating_sub(3).max(1) as usize;
+
+    let shown_ifaces = iface_count.min(iface_data_cap);
+    let iface_title = collection_panel_title(
+        "Interfaces",
+        iface_area.width,
+        shown_ifaces,
+        iface_count,
+        total_iface_count,
+        filter_query,
+    );
+    let iface_block = Block::default().title(iface_title).borders(Borders::ALL);
+
+    if total_iface_count > 0 && iface_count == 0 {
+        let q = filter_query.unwrap_or("");
+        frame.render_widget(
+            Paragraph::new(format!(
+                "No network interfaces match filter \"{q}\" ({total_iface_count} total)."
+            ))
+            .wrap(Wrap { trim: true })
+            .block(iface_block),
+            iface_area,
+        );
+    } else {
+        let (headers, widths, iface_rows): (Vec<&str>, Vec<Constraint>, Vec<Row>) =
+            if iface_area.width >= 60 {
+                (
+                    vec!["Name", "State", "MTU", "RX Rate", "TX Rate"],
+                    vec![
+                        Constraint::Percentage(22),
+                        Constraint::Percentage(16),
+                        Constraint::Percentage(14),
+                        Constraint::Percentage(24),
+                        Constraint::Percentage(24),
+                    ],
+                    filtered_ifaces
+                        .iter()
+                        .take(iface_data_cap)
+                        .map(|iface| {
+                            let name = iface.name();
+                            let (rx_rate, tx_rate) = interface_rates(name, snapshot);
+                            let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
+                            Row::new(vec![
+                                name.to_string(),
+                                iface.oper_state().as_str().to_string(),
+                                mtu,
+                                rx_rate,
+                                tx_rate,
+                            ])
+                        })
+                        .collect(),
+                )
+            } else {
+                (
+                    vec!["Name", "State", "RX Rate", "TX Rate"],
+                    vec![
+                        Constraint::Percentage(28),
+                        Constraint::Percentage(20),
+                        Constraint::Percentage(26),
+                        Constraint::Percentage(26),
+                    ],
+                    filtered_ifaces
+                        .iter()
+                        .take(iface_data_cap)
+                        .map(|iface| {
+                            let name = iface.name();
+                            let (rx_rate, tx_rate) = interface_rates(name, snapshot);
+                            Row::new(vec![
+                                name.to_string(),
+                                iface.oper_state().as_str().to_string(),
+                                rx_rate,
+                                tx_rate,
+                            ])
+                        })
+                        .collect(),
+                )
+            };
+
+        let iface_table = Table::new(iface_rows, widths)
+            .header(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)))
+            .block(iface_block);
+        frame.render_widget(iface_table, iface_area);
     }
 
-    let sock_inner_height = rows[2].height.saturating_sub(2) as usize;
+    let shown_routes = route_count.min(route_data_cap);
+    let route_title = collection_panel_title(
+        "Routes",
+        route_area.width,
+        shown_routes,
+        route_count,
+        total_route_count,
+        filter_query,
+    );
+    let route_block = Block::default().title(route_title).borders(Borders::ALL);
+
+    if total_route_count > 0 && route_count == 0 {
+        let q = filter_query.unwrap_or("");
+        frame.render_widget(
+            Paragraph::new(format!(
+                "No routes match filter \"{q}\" ({total_route_count} total)."
+            ))
+            .wrap(Wrap { trim: true })
+            .block(route_block),
+            route_area,
+        );
+    } else {
+        let route_rows: Vec<Row> = filtered_routes
+            .iter()
+            .take(route_data_cap)
+            .map(|route| {
+                let dst = format!("{}/{}", route.destination(), route.prefix_len());
+                let gw = route.gateway().map_or("-".into(), |g| g.to_string());
+                let iface = route.interface().to_string();
+                let metric = route.metric().map_or("-".into(), |m| m.to_string());
+                Row::new(vec![dst, gw, iface, metric])
+            })
+            .collect();
+
+        let route_table = Table::new(
+            route_rows,
+            [
+                Constraint::Percentage(40),
+                Constraint::Percentage(30),
+                Constraint::Percentage(18),
+                Constraint::Percentage(12),
+            ],
+        )
+        .header(
+            Row::new(["Destination", "Gateway", "Iface", "Metric"])
+                .style(Style::default().add_modifier(Modifier::BOLD)),
+        )
+        .block(route_block);
+        frame.render_widget(route_table, route_area);
+    }
+
+    let sock_data_cap = rows[2].height.saturating_sub(3).max(1) as usize;
     let start = clamp_scroll(scroll, socket_count);
-    let end = (start + sock_inner_height).min(socket_count);
+    let end = start.saturating_add(sock_data_cap).min(socket_count);
     let title = match filter_query {
-        Some(q) => {
+        Some(q) if total_socket_count > 0 => {
             if socket_count == 0 {
-                format!(" Sockets (0 of {total_socket_count}) [Filter: \"{q}\"] ")
+                pick_fitting_title(
+                    rows[2].width,
+                    &[&|| format!(" Sockets (0 of {total_socket_count}) [Filter: \"{q}\"] ")],
+                    &|| format!(" Sockets (0/{total_socket_count}) "),
+                )
             } else {
-                format!(
-                    " Sockets {}..{} of {} [Filter: \"{q}\" ({socket_count}/{total_socket_count} matched)] ",
-                    start + 1,
-                    end,
-                    socket_count
+                pick_fitting_title(
+                    rows[2].width,
+                    &[
+                        &|| {
+                            format!(
+                                " Sockets {}..{} of {socket_count} [Filter: \"{q}\" ({socket_count}/{total_socket_count} matched)] ",
+                                start + 1,
+                                end
+                            )
+                        },
+                        &|| {
+                            format!(
+                                " Sockets ({socket_count}/{total_socket_count}) [Filter: \"{q}\"] "
+                            )
+                        },
+                    ],
+                    &|| format!(" Sockets ({socket_count}/{total_socket_count}) "),
                 )
             }
         }
-        None => {
+        _ => {
             if socket_count == 0 {
                 " Sockets (0) ".to_string()
             } else {
-                format!(" Sockets {}..{} of {} ", start + 1, end, socket_count)
+                format!(" Sockets {}..{} of {socket_count} ", start + 1, end)
             }
         }
     };
 
     let socket_block = Block::default().title(title).borders(Borders::ALL);
 
-    if socket_count == 0 {
+    if total_socket_count > 0 && socket_count == 0 {
         if let Some(q) = filter_query {
             frame.render_widget(
                 Paragraph::new(format!(
                     "No network sockets match filter \"{q}\" ({total_socket_count} total sockets)."
                 ))
+                .wrap(Wrap { trim: true })
                 .block(socket_block),
                 rows[2],
             );
@@ -2345,7 +2615,7 @@ fn draw_network(
     let sock_rows: Vec<Row> = filtered_sockets
         .iter()
         .skip(start)
-        .take(sock_inner_height.max(1))
+        .take(sock_data_cap)
         .map(|sock| {
             let local =
                 crate::output::format_socket_endpoint(sock.local_address(), sock.local_port());
@@ -2524,25 +2794,27 @@ fn draw_ebpf(
         let msg = format!(
             "No eBPF events match filter \"{q}\" ({total_event_count} total events observed)."
         );
+        let title = pick_fitting_title(
+            rows[1].width,
+            &[&|| format!(" Events (0 of {total_event_count}) [Filter: \"{q}\"] ")],
+            &|| format!(" Events (0/{total_event_count}) "),
+        );
         frame.render_widget(
-            Paragraph::new(msg).block(
-                Block::default()
-                    .title(format!(
-                        " Events (0 of {total_event_count}) [Filter: \"{q}\"] "
-                    ))
-                    .borders(Borders::ALL),
-            ),
+            Paragraph::new(msg)
+                .wrap(Wrap { trim: true })
+                .block(Block::default().title(title).borders(Borders::ALL)),
             rows[1],
         );
         return;
     }
 
-    let inner_height = rows[1].height.saturating_sub(2) as usize;
+    let data_cap = rows[1].height.saturating_sub(3).max(1) as usize;
     let start = clamp_scroll(scroll, event_count);
+    let end = start.saturating_add(data_cap).min(event_count);
     let table_rows: Vec<Row> = filtered_events
         .iter()
         .skip(start)
-        .take(inner_height.max(1))
+        .take(data_cap)
         .map(|event| {
             let event_type = event.event_type().as_str().to_string();
             let comm_pid = format!("{} [{}]", event.comm(), event.pid());
@@ -2563,17 +2835,24 @@ fn draw_ebpf(
         .collect();
 
     let title = match filter_query {
-        Some(q) => format!(
-            " Events {}..{} of {} [Filter: \"{q}\" ({event_count}/{total_event_count} matched)] ",
-            start.saturating_add(1),
-            (start + inner_height).min(event_count),
-            event_count
+        Some(q) => pick_fitting_title(
+            rows[1].width,
+            &[
+                &|| {
+                    format!(
+                        " Events {}..{} of {event_count} [Filter: \"{q}\" ({event_count}/{total_event_count} matched)] ",
+                        start.saturating_add(1),
+                        end
+                    )
+                },
+                &|| format!(" Events ({event_count}/{total_event_count}) [Filter: \"{q}\"] "),
+            ],
+            &|| format!(" Events ({event_count}/{total_event_count}) "),
         ),
         None => format!(
-            " Events {}..{} of {} ",
+            " Events {}..{} of {event_count} ",
             start.saturating_add(1),
-            (start + inner_height).min(event_count),
-            event_count
+            end
         ),
     };
 
@@ -3196,15 +3475,14 @@ mod tests {
         };
 
         let top = render(100, 30, &mut view);
-        assert!(top.contains("Sockets 1.."));
-        assert!(top.contains("of 25"));
+        assert!(top.contains("Sockets 1..8 of 25"));
         assert!(top.contains("50000"));
+        assert!(!top.contains("50008"));
 
         // Scroll down to 10
         view.scroll = 10;
         let scrolled = render(100, 30, &mut view);
-        assert!(scrolled.contains("Sockets 11.."));
-        assert!(scrolled.contains("of 25"));
+        assert!(scrolled.contains("Sockets 11..18 of 25"));
         assert!(scrolled.contains("50010"));
         assert!(!scrolled.contains("50000"));
     }
@@ -3902,6 +4180,77 @@ mod tests {
         assert!(filter_matches_disk(&loop_row, "loop.0"));
         assert!(filter_matches_disk(&loop_row, "rate requires"));
         assert!(!filter_matches_disk(&loop_row, "nvme"));
+
+        // 5. Interface matching (name, oper_state, MAC, MTU, speed, flags, RX/TX rates)
+        use lidb_core::network::{AddressFamily, InterfaceOperState, InterfaceRecord, RouteRecord};
+        let iface = InterfaceRecord::new("eth0", InterfaceOperState::Up)
+            .unwrap()
+            .with_mtu(1500)
+            .with_mac_address("aa:bb:cc:dd:ee:ff")
+            .unwrap()
+            .with_speed_mbps(1000)
+            .with_flags(vec!["UP".into(), "BROADCAST".into()])
+            .unwrap();
+        let mut net_snap = Snapshot::new(0, 10, SnapshotMode::Fixture);
+        net_snap
+            .push(
+                MetricObservation::new(
+                    "network.eth0.rx.bytes_per_second",
+                    "proc.net.dev",
+                    Unit::BytesPerSecond,
+                    0,
+                    MetricState::Available(MetricValue::Number(2_097_152.0)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(filter_matches_interface(&iface, Some(&net_snap), "ETH0"));
+        assert!(filter_matches_interface(&iface, Some(&net_snap), "up"));
+        assert!(filter_matches_interface(
+            &iface,
+            Some(&net_snap),
+            "aa:bb:cc"
+        ));
+        assert!(filter_matches_interface(&iface, Some(&net_snap), "1500"));
+        assert!(filter_matches_interface(
+            &iface,
+            Some(&net_snap),
+            "1000 mbps"
+        ));
+        assert!(filter_matches_interface(
+            &iface,
+            Some(&net_snap),
+            "broadcast"
+        ));
+        assert!(filter_matches_interface(
+            &iface,
+            Some(&net_snap),
+            "2.0 MB/s"
+        ));
+        assert!(!filter_matches_interface(&iface, Some(&net_snap), "wg0"));
+
+        // 6. Route matching (destination CIDR, gateway, direct/on-link, interface, family, metric, source prefix)
+        let route_gw = RouteRecord::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)), 8, "wg0")
+            .unwrap()
+            .with_gateway(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)))
+            .unwrap()
+            .with_metric(50)
+            .with_source_prefix(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 0)), 16)
+            .unwrap();
+        assert_eq!(route_gw.family(), AddressFamily::Ipv4);
+        assert!(filter_matches_route(&route_gw, "10.0.0.0/8"));
+        assert!(filter_matches_route(&route_gw, "10.0.0.1"));
+        assert!(filter_matches_route(&route_gw, "WG0"));
+        assert!(filter_matches_route(&route_gw, "ipv4"));
+        assert!(filter_matches_route(&route_gw, "50"));
+        assert!(filter_matches_route(&route_gw, "10.1.0.0/16"));
+        assert!(!filter_matches_route(&route_gw, "on-link"));
+
+        let route_direct = RouteRecord::new(IpAddr::V6(Ipv6Addr::LOCALHOST), 128, "lo").unwrap();
+        assert!(filter_matches_route(&route_direct, "ipv6"));
+        assert!(filter_matches_route(&route_direct, "::1/128"));
+        assert!(filter_matches_route(&route_direct, "on-link"));
+        assert!(!filter_matches_route(&route_direct, "eth0"));
     }
 
     #[test]
@@ -4163,36 +4512,152 @@ mod tests {
         let narrow_empty = render(70, 30, &mut view);
         assert!(narrow_empty.contains("Metrics (0 of"));
 
-        // 5. Network tab filtered rendering (wide, compact, 0-match, detail modal)
+        // 5. Network tab filtered rendering across Interfaces, Routes, and Sockets (wide, stacked narrow, compact, 0-match, detail modal)
+        use lidb_core::network::{InterfaceOperState, InterfaceRecord, RouteRecord};
         view.tab = Tab::Network;
-        view.filter = "51820".to_string();
+        view.filter = "WG0".to_string();
         let mut net_report = NetworkReport::new(100, 20, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::Available);
         net_report.set_sockets_status(SourceAvailability::Available);
+        net_report
+            .push_interface(
+                InterfaceRecord::new("eth0", InterfaceOperState::Up)
+                    .unwrap()
+                    .with_mtu(1500),
+            )
+            .unwrap();
+        net_report
+            .push_interface(
+                InterfaceRecord::new("wg0", InterfaceOperState::Up)
+                    .unwrap()
+                    .with_mtu(1420),
+            )
+            .unwrap();
+        net_report
+            .push_route(
+                RouteRecord::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 0)), 8, "wg0")
+                    .unwrap()
+                    .with_gateway(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)))
+                    .unwrap()
+                    .with_metric(50),
+            )
+            .unwrap();
+        net_report
+            .push_route(RouteRecord::new(IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)), 0, "eth0").unwrap())
+            .unwrap();
         let sock = SocketRecord::new(
             SocketProtocol::Udp,
             IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
             51820,
             SocketState::Closed,
         );
+        let sock2 = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)),
+            22,
+            SocketState::Listen,
+        );
         net_report.push_socket(sock).unwrap();
+        net_report.push_socket(sock2).unwrap();
         view.update.as_mut().unwrap().network = Some(net_report);
+        let rate_ts = view.update.as_ref().unwrap().snapshot.monotonic_ns();
+        view.update
+            .as_mut()
+            .unwrap()
+            .snapshot
+            .push(
+                MetricObservation::new(
+                    "network.wg0.rx.bytes_per_second",
+                    "proc.net.dev",
+                    Unit::BytesPerSecond,
+                    rate_ts,
+                    MetricState::Available(MetricValue::Number(2_097_152.0)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
 
+        let wg_wide = render(120, 30, &mut view);
+        assert!(wg_wide.contains("Interfaces (1) [Filter: \"WG0\" (1/2 matched)]"));
+        assert!(wg_wide.contains("Routes (1) [Filter: \"WG0\" (1/2 matched)]"));
+        assert!(wg_wide.contains("wg0"));
+        assert!(wg_wide.contains("10.0.0.0/8"));
+        assert!(wg_wide.contains("2.0 MB/s"));
+        assert!(!wg_wide.contains("eth0"));
+        assert!(!wg_wide.contains("0.0.0.0/0"));
+        assert!(wg_wide.contains("No network sockets match filter \"WG0\""));
+
+        let wg_stacked = render(70, 30, &mut view);
+        assert!(wg_stacked.contains("Interfaces (1) [Filter: \"WG0\""));
+        assert!(wg_stacked.contains("Routes (1) [Filter: \"WG0\""));
+
+        let wg_compact = render(80, 10, &mut view);
+        assert!(wg_compact.contains("Ifaces: 1/2 matching \"WG0\""));
+        assert!(wg_compact.contains("Routes: 1/2 matching \"WG0\""));
+
+        view.detail = true;
+        let wg_detail = render(110, 45, &mut view);
+        assert!(wg_detail
+            .contains("--- Network Interfaces Throughput & Errors [1/2 matching \"WG0\"] ---"));
+        assert!(wg_detail.contains("Interface: wg0"));
+        assert!(!wg_detail.contains("Interface: eth0"));
+        assert!(wg_detail.contains("--- Active Routing Table [1/2 matching \"WG0\"] ---"));
+        assert!(wg_detail.contains("10.0.0.0/8"));
+        assert!(!wg_detail.contains("0.0.0.0/0"));
+
+        view.detail = false;
+        view.filter = "51820".to_string();
         let net_out = render(100, 30, &mut view);
-        assert!(net_out.contains("Sockets 1..1 of 1 [Filter: \"51820\" (1/1 matched)]"));
+        assert!(net_out.contains("Sockets 1..1 of 1 [Filter: \"51820\" (1/2 matched)]"));
         assert!(net_out.contains("51820"));
+        assert!(net_out.contains("No network interfaces match filter"));
+        assert!(net_out.contains("\"51820\" (2 total)."));
+        assert!(net_out.contains("No routes match filter \"51820\" (2 total)."));
 
         let net_compact = render(80, 10, &mut view);
-        assert!(net_compact.contains("1/1 matching \"51820\""));
+        assert!(net_compact.contains("1/2 matching \"51820\""));
 
         view.detail = true;
         let net_detail = render(100, 30, &mut view);
         assert!(net_detail.contains("--- Selected Socket [1/1] [Filter: \"51820\"] ---"));
         assert!(net_detail.contains("0.0.0.0:51820"));
+        assert!(net_detail
+            .contains("No network interfaces match filter \"51820\" (2 total interfaces)"));
+        assert!(net_detail.contains("No routes match filter \"51820\" (2 total routes)"));
 
         view.detail = false;
         view.filter = "no_such_socket".to_string();
         let net_empty = render(100, 30, &mut view);
         assert!(net_empty.contains("No network sockets match filter \"no_such_socket\""));
+
+        // Narrow border-safe title fallback across Interfaces, Routes, and Sockets
+        view.filter = "unmatched_long_network_query_string".to_string();
+        let net_narrow_title = render(40, 30, &mut view);
+        assert!(net_narrow_title.contains("Interfaces (0/2)"));
+        assert!(net_narrow_title.contains("Routes (0/2)"));
+        assert!(net_narrow_title.contains("Sockets (0/2)"));
+        assert!(!net_narrow_title.contains("Interfaces (0 of 2) [Filter:"));
+
+        // Empty collections with an active filter do not claim filter mismatches (0 vs 0/0)
+        let saved_net = view.update.as_mut().unwrap().network.take();
+        let empty_net_report = NetworkReport::new(200, 10, SnapshotMode::Fixture);
+        view.update.as_mut().unwrap().network = Some(empty_net_report);
+        view.filter = "wg0".to_string();
+        let empty_net_out = render(100, 30, &mut view);
+        assert!(empty_net_out.contains("Interfaces (0)"));
+        assert!(empty_net_out.contains("Routes (0)"));
+        assert!(empty_net_out.contains("Sockets (0)"));
+        assert!(!empty_net_out.contains("No network sockets match filter"));
+        let empty_net_compact = render(80, 10, &mut view);
+        assert!(empty_net_compact.contains("Ifaces: 0 (disabled) │ Routes: 0 (disabled)"));
+        assert!(empty_net_compact.contains("Sockets: 0 (disabled)"));
+        view.detail = true;
+        let empty_net_detail = render(100, 30, &mut view);
+        assert!(empty_net_detail.contains("No network sockets or interfaces collected"));
+        assert!(!empty_net_detail.contains("No network sockets match filter"));
+        view.detail = false;
+        view.update.as_mut().unwrap().network = saved_net;
 
         // 6. eBPF tab filtered rendering (table, compact, 0-match, detail modal)
         let mut ebpf_report = EbpfReport::new(SnapshotMode::Fixture, 500);
