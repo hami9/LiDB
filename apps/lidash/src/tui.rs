@@ -151,7 +151,9 @@ fn filter_matches_interface(
     if let Some(speed) = iface.speed_mbps() {
         buf.clear();
         let _ = write!(buf, "{speed} Mbps");
-        if contains_case_insensitive(&buf, needle) {
+        if contains_case_insensitive(&buf, needle)
+            || contains_case_insensitive(&format_interface_speed(Some(speed)), needle)
+        {
             return true;
         }
     }
@@ -166,6 +168,10 @@ fn filter_matches_interface(
                     return true;
                 }
             }
+        }
+        let (err_drop, _) = interface_error_drop_summary(iface.name(), snapshot);
+        if err_drop != "-" && contains_case_insensitive(&err_drop, needle) {
+            return true;
         }
     }
     false
@@ -1140,6 +1146,68 @@ fn format_metric_rate(metric: &MetricObservation<MetricValue>) -> String {
 /// Extracts and formats a metric value as a binary byte total if available.
 fn format_metric_bytes(metric: &MetricObservation<MetricValue>) -> String {
     metric_as_f64(metric).map_or_else(|| "-".to_owned(), format_bytes_value)
+}
+
+/// Formats optional interface link speed (Mbps) into a compact table cell (`"-"` when unavailable).
+fn format_interface_speed(speed_mbps: Option<u64>) -> String {
+    match speed_mbps {
+        None => "-".to_owned(),
+        Some(speed) if speed >= 1000 && speed % 1000 == 0 => {
+            format!("{}G", speed / 1000)
+        }
+        Some(speed) if speed >= 1000 && speed % 100 == 0 => {
+            format!("{}.{}G", speed / 1000, (speed % 1000) / 100)
+        }
+        Some(speed) => format!("{speed}M"),
+    }
+}
+
+/// Returns the available unsigned integer value of a metric observation, if present.
+fn metric_as_u64(metric: &MetricObservation<MetricValue>) -> Option<u64> {
+    match metric.state().available_value() {
+        Some(MetricValue::Integer(int)) => Some(*int),
+        Some(MetricValue::Number(_)) | None => None,
+    }
+}
+
+/// Summarizes an RX/TX integer counter pair without fabricating missing counters as zero (`Rule R04`).
+/// Returns `(cell, has_nonzero)` where `cell` is `"-"` when neither side confirms a total.
+fn summarize_interface_counter_pair(
+    snapshot: &Snapshot,
+    rx_name: &str,
+    tx_name: &str,
+) -> (String, bool) {
+    match (
+        find_metric(snapshot, rx_name).and_then(metric_as_u64),
+        find_metric(snapshot, tx_name).and_then(metric_as_u64),
+    ) {
+        (Some(a), Some(b)) => {
+            let total = a.saturating_add(b);
+            (total.to_string(), total > 0)
+        }
+        (Some(v), None) | (None, Some(v)) if v > 0 => (format!("{v}+"), true),
+        _ => ("-".to_owned(), false),
+    }
+}
+
+/// Formats combined RX+TX error/drop counts for an interface and flags non-zero values.
+/// Returns `"-"` when neither error nor drop counters are available (`Rule R04`).
+fn interface_error_drop_summary(name: &str, snapshot: Option<&Snapshot>) -> (String, bool) {
+    let Some(snap) = snapshot else {
+        return ("-".to_owned(), false);
+    };
+    let rx_err = format!("network.{name}.rx.errors");
+    let tx_err = format!("network.{name}.tx.errors");
+    let rx_drop = format!("network.{name}.rx.drops");
+    let tx_drop = format!("network.{name}.tx.drops");
+    let (err_cell, err_nonzero) = summarize_interface_counter_pair(snap, &rx_err, &tx_err);
+    let (drop_cell, drop_nonzero) = summarize_interface_counter_pair(snap, &rx_drop, &tx_drop);
+    let cell = if err_cell == "-" && drop_cell == "-" {
+        "-".to_owned()
+    } else {
+        format!("{err_cell}/{drop_cell}")
+    };
+    (cell, err_nonzero || drop_nonzero)
 }
 
 /// Grouped `/proc/diskstats` observations for a single block device.
@@ -2444,59 +2512,74 @@ fn draw_network(
             iface_area,
         );
     } else {
-        let (headers, widths, iface_rows): (Vec<&str>, Vec<Constraint>, Vec<Row>) =
-            if iface_area.width >= 60 {
-                (
-                    vec!["Name", "State", "MTU", "RX Rate", "TX Rate"],
-                    vec![
-                        Constraint::Percentage(22),
-                        Constraint::Percentage(16),
-                        Constraint::Percentage(14),
-                        Constraint::Percentage(24),
-                        Constraint::Percentage(24),
-                    ],
-                    filtered_ifaces
-                        .iter()
-                        .take(iface_data_cap)
-                        .map(|iface| {
-                            let name = iface.name();
-                            let (rx_rate, tx_rate) = interface_rates(name, snapshot);
-                            let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
-                            Row::new(vec![
-                                name.to_string(),
-                                iface.oper_state().as_str().to_string(),
-                                mtu,
-                                rx_rate,
-                                tx_rate,
-                            ])
-                        })
-                        .collect(),
-                )
-            } else {
-                (
-                    vec!["Name", "State", "RX Rate", "TX Rate"],
-                    vec![
-                        Constraint::Percentage(28),
-                        Constraint::Percentage(20),
-                        Constraint::Percentage(26),
-                        Constraint::Percentage(26),
-                    ],
-                    filtered_ifaces
-                        .iter()
-                        .take(iface_data_cap)
-                        .map(|iface| {
-                            let name = iface.name();
-                            let (rx_rate, tx_rate) = interface_rates(name, snapshot);
-                            Row::new(vec![
-                                name.to_string(),
-                                iface.oper_state().as_str().to_string(),
-                                rx_rate,
-                                tx_rate,
-                            ])
-                        })
-                        .collect(),
-                )
-            };
+        let show_health = iface_area.width >= 60;
+        let show_speed = iface_area.width >= 76;
+        let (headers, widths): (Vec<&str>, Vec<Constraint>) = if show_speed {
+            (
+                vec![
+                    "Name", "State", "MTU", "Speed", "RX Rate", "TX Rate", "Err/Drop",
+                ],
+                vec![
+                    Constraint::Percentage(15),
+                    Constraint::Percentage(10),
+                    Constraint::Percentage(9),
+                    Constraint::Percentage(10),
+                    Constraint::Percentage(21),
+                    Constraint::Percentage(21),
+                    Constraint::Percentage(14),
+                ],
+            )
+        } else if show_health {
+            (
+                vec!["Name", "State", "MTU", "RX Rate", "TX Rate", "Err/Drop"],
+                vec![
+                    Constraint::Percentage(18),
+                    Constraint::Percentage(14),
+                    Constraint::Percentage(10),
+                    Constraint::Percentage(21),
+                    Constraint::Percentage(21),
+                    Constraint::Percentage(16),
+                ],
+            )
+        } else {
+            (
+                vec!["Name", "State", "RX Rate", "TX Rate"],
+                vec![
+                    Constraint::Percentage(28),
+                    Constraint::Percentage(20),
+                    Constraint::Percentage(26),
+                    Constraint::Percentage(26),
+                ],
+            )
+        };
+
+        let iface_rows: Vec<Row> = filtered_ifaces
+            .iter()
+            .take(iface_data_cap)
+            .map(|iface| {
+                let name = iface.name();
+                let (rx_rate, tx_rate) = interface_rates(name, snapshot);
+                let (err_drop, has_issues) = interface_error_drop_summary(name, snapshot);
+                let mut cells = vec![name.to_owned(), iface.oper_state().as_str().to_owned()];
+                if show_health {
+                    cells.push(iface.mtu().map_or("-".into(), |m| m.to_string()));
+                }
+                if show_speed {
+                    cells.push(format_interface_speed(iface.speed_mbps()));
+                }
+                cells.push(rx_rate);
+                cells.push(tx_rate);
+                if show_health {
+                    cells.push(err_drop);
+                }
+                let row = Row::new(cells);
+                if has_issues {
+                    row.style(Style::default().add_modifier(Modifier::BOLD))
+                } else {
+                    row
+                }
+            })
+            .collect();
 
         let iface_table = Table::new(iface_rows, widths)
             .header(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)))
@@ -5103,5 +5186,310 @@ mod tests {
         assert!(denied_detail.contains("--- Block Devices / Disk I/O (/proc/diskstats) ---"));
         assert!(denied_detail.contains("Disk I/O permission_denied: diskstats access denied"));
         assert!(!denied_detail.contains("Source Status: permission_denied"));
+    }
+
+    #[test]
+    fn format_interface_speed_and_error_drop_summary_handle_missing_and_nonzero_counts() {
+        assert_eq!(format_interface_speed(None), "-");
+        assert_eq!(format_interface_speed(Some(0)), "0M");
+        assert_eq!(format_interface_speed(Some(100)), "100M");
+        assert_eq!(format_interface_speed(Some(1000)), "1G");
+        assert_eq!(format_interface_speed(Some(2500)), "2.5G");
+        assert_eq!(format_interface_speed(Some(10_000)), "10G");
+        assert_eq!(format_interface_speed(Some(1234)), "1234M");
+
+        assert_eq!(
+            interface_error_drop_summary("eth0", None),
+            ("-".to_owned(), false)
+        );
+
+        let mut snap = Snapshot::new(0, 20, SnapshotMode::Fixture);
+        assert_eq!(
+            interface_error_drop_summary("eth0", Some(&snap)),
+            ("-".to_owned(), false)
+        );
+
+        // Clean interface: all 4 counters 0 -> "0/0", has_issues = false
+        for metric in [
+            "network.eth0.rx.errors",
+            "network.eth0.tx.errors",
+            "network.eth0.rx.drops",
+            "network.eth0.tx.drops",
+        ] {
+            snap.push(
+                MetricObservation::new(
+                    metric,
+                    "proc.net.dev",
+                    Unit::Count,
+                    0,
+                    MetricState::Available(MetricValue::Integer(0)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            interface_error_drop_summary("eth0", Some(&snap)),
+            ("0/0".to_owned(), false)
+        );
+
+        // Degraded interface: summed RX+TX errors and drops
+        for (metric, val) in [
+            ("network.eth1.rx.errors", 2),
+            ("network.eth1.tx.errors", 1),
+            ("network.eth1.rx.drops", 7),
+            ("network.eth1.tx.drops", 5),
+        ] {
+            snap.push(
+                MetricObservation::new(
+                    metric,
+                    "proc.net.dev",
+                    Unit::Count,
+                    0,
+                    MetricState::Available(MetricValue::Integer(val)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            interface_error_drop_summary("eth1", Some(&snap)),
+            ("3/12".to_owned(), true)
+        );
+
+        // Unavailable pair never becomes 0; non-zero single direction retains "+" marker
+        for (metric, state) in [
+            (
+                "network.wlan0.rx.errors",
+                MetricState::Available(MetricValue::Integer(0)),
+            ),
+            (
+                "network.wlan0.tx.errors",
+                MetricState::PermissionDenied("denied".into()),
+            ),
+            (
+                "network.wlan0.rx.drops",
+                MetricState::TemporarilyUnavailable("missing".into()),
+            ),
+            (
+                "network.wlan0.tx.drops",
+                MetricState::TemporarilyUnavailable("missing".into()),
+            ),
+        ] {
+            snap.push(
+                MetricObservation::new(metric, "proc.net.dev", Unit::Count, 0, state).unwrap(),
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            interface_error_drop_summary("wlan0", Some(&snap)),
+            ("-".to_owned(), false)
+        );
+
+        snap.push(
+            MetricObservation::new(
+                "network.tun0.rx.errors",
+                "proc.net.dev",
+                Unit::Count,
+                0,
+                MetricState::Available(MetricValue::Integer(4)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        snap.push(
+            MetricObservation::new(
+                "network.tun0.tx.errors",
+                "proc.net.dev",
+                Unit::Count,
+                0,
+                MetricState::TemporarilyUnavailable("missing".into()),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            interface_error_drop_summary("tun0", Some(&snap)),
+            ("4+/-".to_owned(), true)
+        );
+
+        // Completely absent peer counters follow the exact same Rule R04 semantics
+        snap.push(
+            MetricObservation::new(
+                "network.br0.rx.errors",
+                "proc.net.dev",
+                Unit::Count,
+                0,
+                MetricState::Available(MetricValue::Integer(0)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            interface_error_drop_summary("br0", Some(&snap)),
+            ("-".to_owned(), false)
+        );
+        snap.push(
+            MetricObservation::new(
+                "network.br0.rx.drops",
+                "proc.net.dev",
+                Unit::Count,
+                0,
+                MetricState::Available(MetricValue::Integer(6)),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            interface_error_drop_summary("br0", Some(&snap)),
+            ("-/6+".to_owned(), true)
+        );
+    }
+
+    #[test]
+    fn network_tab_shows_speed_and_error_drop_columns_responsively() {
+        use lidb_core::network::{
+            InterfaceOperState, InterfaceRecord, NetworkReport, SourceAvailability,
+        };
+
+        let mut net_report = NetworkReport::new(100, 20, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::Available);
+        net_report.set_sockets_status(SourceAvailability::Available);
+
+        net_report
+            .push_interface(
+                InterfaceRecord::new("eth0", InterfaceOperState::Up)
+                    .unwrap()
+                    .with_mtu(1500)
+                    .with_speed_mbps(10_000),
+            )
+            .unwrap();
+        net_report
+            .push_interface(
+                InterfaceRecord::new("wg0", InterfaceOperState::Unknown)
+                    .unwrap()
+                    .with_mtu(1420),
+            )
+            .unwrap();
+
+        let mut snapshot = Snapshot::new(0, 20, SnapshotMode::Fixture);
+        for (name, unit, state) in [
+            (
+                "network.eth0.rx.bytes_per_second",
+                Unit::BytesPerSecond,
+                MetricState::Available(MetricValue::Number(24_576.0)),
+            ),
+            (
+                "network.eth0.tx.bytes_per_second",
+                Unit::BytesPerSecond,
+                MetricState::Available(MetricValue::Number(1_048_576.0)),
+            ),
+            (
+                "network.eth0.rx.errors",
+                Unit::Count,
+                MetricState::Available(MetricValue::Integer(2)),
+            ),
+            (
+                "network.eth0.tx.errors",
+                Unit::Count,
+                MetricState::Available(MetricValue::Integer(1)),
+            ),
+            (
+                "network.eth0.rx.drops",
+                Unit::Count,
+                MetricState::Available(MetricValue::Integer(10)),
+            ),
+            (
+                "network.eth0.tx.drops",
+                Unit::Count,
+                MetricState::Available(MetricValue::Integer(2)),
+            ),
+            (
+                "network.wg0.rx.bytes_per_second",
+                Unit::BytesPerSecond,
+                MetricState::Available(MetricValue::Number(512.0)),
+            ),
+            (
+                "network.wg0.tx.bytes_per_second",
+                Unit::BytesPerSecond,
+                MetricState::Available(MetricValue::Number(1024.0)),
+            ),
+        ] {
+            snapshot
+                .push(MetricObservation::new(name, "proc.net.dev", unit, 0, state).unwrap())
+                .unwrap();
+        }
+
+        let mut view = View {
+            update: Some(Update {
+                snapshot,
+                network: Some(net_report),
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            }),
+            tab: Tab::Network,
+            fixture: true,
+            ..View::default()
+        };
+
+        // Wide layout (160 cols -> iface_area = 80 >= 76): includes both Speed and Err/Drop
+        let mut wide_term = Terminal::new(TestBackend::new(160, 30)).unwrap();
+        wide_term.draw(|frame| draw(frame, &mut view)).unwrap();
+        let buf = wide_term.backend().buffer();
+        let wide_out: String = buf.content.iter().map(|cell| cell.symbol()).collect();
+        assert!(wide_out.contains("Speed"));
+        assert!(wide_out.contains("Err/Drop"));
+        assert!(wide_out.contains("10G"));
+        assert!(wide_out.contains("3/12"));
+        assert!(wide_out.contains("24.0 KB/s"));
+        assert!(wide_out.contains("1.0 MB/s"));
+
+        // Non-zero error/drop interface row uses BOLD modifier while clean wg0 row does not
+        let rows: Vec<String> = buf
+            .content
+            .chunks(160)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let eth0_row_idx = rows.iter().position(|r| r.contains("eth0")).unwrap();
+        let wg0_row_idx = rows.iter().position(|r| r.contains("wg0")).unwrap();
+        let eth0_col = rows[eth0_row_idx].find("eth0").unwrap();
+        let wg0_col = rows[wg0_row_idx].find("wg0").unwrap();
+        assert!(buf.content[eth0_row_idx * 160 + eth0_col]
+            .modifier
+            .contains(Modifier::BOLD));
+        assert!(!buf.content[wg0_row_idx * 160 + wg0_col]
+            .modifier
+            .contains(Modifier::BOLD));
+
+        // Medium layout (120 cols -> iface_area = 60): includes Err/Drop & full "unknown" state without crowding Speed
+        let med_out = render(120, 30, &mut view);
+        assert!(med_out.contains("Err/Drop"));
+        assert!(!med_out.contains("Speed"));
+        assert!(med_out.contains("unknown"));
+        assert!(med_out.contains("3/12"));
+        assert!(med_out.contains("24.0 KB/s"));
+        assert!(med_out.contains("1.0 MB/s"));
+
+        // Narrow layout (85 cols -> iface_area = 42 < 60): preserves RX/TX throughput legibility
+        let narrow_out = render(85, 30, &mut view);
+        assert!(!narrow_out.contains("Err/Drop"));
+        assert!(!narrow_out.contains("Speed"));
+        assert!(narrow_out.contains("24.0 KB/s"));
+        assert!(narrow_out.contains("1.0 MB/s"));
+
+        // Filtering by compact link speed label ("10G") and Err/Drop ("3/12") matches eth0 and excludes wg0
+        view.filter = "10g".to_string();
+        let filtered_out = render(160, 30, &mut view);
+        assert!(filtered_out.contains("eth0"));
+        assert!(!filtered_out.contains("wg0"));
+        assert!(filtered_out.contains("Interfaces (1) [Filter: \"10g\" (1/2 matched)]"));
+
+        view.filter = "3/12".to_string();
+        let filtered_err_drop = render(160, 30, &mut view);
+        assert!(filtered_err_drop.contains("eth0"));
+        assert!(!filtered_err_drop.contains("wg0"));
+        assert!(filtered_err_drop.contains("Interfaces (1) [Filter: \"3/12\" (1/2 matched)]"));
     }
 }

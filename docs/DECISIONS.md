@@ -378,5 +378,21 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Additive in-memory UI filtering over already-bounded collections (`MAX_NETWORK_INTERFACES`, `MAX_NETWORK_ROUTES`, `MAX_NETWORK_SOCKETS`, `MAX_EBPF_EVENTS = 2048`). `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
 
+## ADR-041 — Live Network interface Speed and Error/Drop health columns on Tab 3 (2026-12-04)
+
+**Status:** implemented in Task AG-25.
+
+**Context:** [`LinuxCollector::transfers`](../crates/lidb-collect/src/lib.rs) already emits `network.<name>.{rx,tx}.{errors,drops}` into each [`Snapshot`](../crates/lidb-core/src/snapshot.rs), and [`InterfaceRecord::speed_mbps`](../crates/lidb-core/src/network.rs) captures sysfs link speed when readable, yet the live `Interfaces` table on `Tab 3` (`3: Network`) previously surfaced only `Name`, `State`, `MTU`, `RX Rate`, and `TX Rate`. Operators had to pause or open the `Enter` detail modal to detect non-zero interface errors/drops or inspect link speed.
+
+**Decision:**
+1. Add [`format_interface_speed`](../apps/lidash/src/tui.rs) (`10000` -> `10G`, `2500` -> `2.5G`, `100` -> `100M`, unavailable `None` -> `"-"`) and extend [`filter_matches_interface`](../apps/lidash/src/tui.rs) so `/` filtering matches compact speed labels alongside `{speed} Mbps` and non-empty `Err/Drop` summaries.
+2. Add [`summarize_interface_counter_pair`](../apps/lidash/src/tui.rs) and [`interface_error_drop_summary`](../apps/lidash/src/tui.rs) to combine `network.<name>.{rx,tx}.errors` and `network.<name>.{rx,tx}.drops` strictly from available integer observations (`Rule R04`: missing or non-available counters render `"-"` or `"{v}+"` rather than fabricating zero).
+3. Unify `Interfaces` table row construction in [`draw_network`](../apps/lidash/src/tui.rs) across three responsive width tiers (`< 60`: `Name/State/RX Rate/TX Rate`; `>= 60`: adds `MTU` and `Err/Drop` while preserving readable rates at 120-column split width; `>= 76`: adds `Speed`) and bold (`Modifier::BOLD`) any interface row with non-zero errors or drops across all widths, preserving monochrome `--no-color` compatibility.
+
+**Alternatives:** Showing `Err/Drop` inside `Network Diagnostics Status` only would conflate collector buffer drops (`dropped: N`) with per-interface kernel packet errors/drops and hide which interface is affected. Adding all 7 columns unconditionally at narrow widths (`< 60`) would truncate `RX Rate` and `TX Rate`.
+
+**Migration / limits:** Pure presentation-layer enhancement over existing snapshot counters and `InterfaceRecord` metadata. `#![forbid(unsafe_code)]`, unprivileged read-only behavior, and bounded collection contracts remain unchanged.
+
+
 
 
