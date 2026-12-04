@@ -485,3 +485,13 @@ Next action: review/integrate the tested public Core PR, then select one focused
   - `python -m unittest discover -s tests/ci -p "test_*.py"`: PASS (23 tests in 21.514s)
 
 
+
+## 2026-12-04 16:39 UTC — Antigravity (Task AG-25: Live Network interface Speed and Err/Drop columns)
+
+- Branch: `agent/antigravity/ag-25-network-health-columns` from `main` (`a6427d9`, release `v0.0.23`), targeting strict patch release `v0.0.24`.
+- Implemented live interface `Speed` and `Err/Drop` health telemetry columns on `Tab 3` (`3: Network`) in `apps/lidash/src/tui.rs`:
+  - Extracted `format_interface_speed`, `metric_as_u64`, `summarize_interface_counter_pair`, and `interface_error_drop_summary` with strict `Rule R04` handling (unavailable/unprobed error and drop counters remain `"-"` or `"{v}+"` when the peer direction is non-available; never fabricated as zero).
+  - Extended `filter_matches_interface` to match compact speed labels (`10G`, `2.5G`, `100M`) alongside existing `{speed} Mbps` queries and non-empty `Err/Drop` summaries (`3/12`, `4+/-`).
+  - Unified `draw_network`'s `Interfaces` table across responsive width tiers (`< 60` preserves 4-column legibility, `>= 60` includes `MTU` and `Err/Drop` with non-truncating 7-char `State` width, `>= 76` includes all 7 columns with `Speed`) and applied `Modifier::BOLD` monochrome emphasis to rows with non-zero errors or drops across all widths.
+- Updated `apps/lidash/README.md`, `docs/DECISIONS.md` (`ADR-041`), and `.AGENTS/STATE.md`.
+- Verified with `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo clippy --target x86_64-unknown-linux-gnu --all-targets --locked -- -D warnings`, `cargo clippy --target aarch64-unknown-linux-gnu --all-targets --locked -- -D warnings`, `cargo test --workspace --locked --all-targets` (`39 + 10 + 52 + 33 + 2 = 136` passing unit/integration tests; 0 failed), `python scripts/check_docs.py` (`174` Markdown links verified), `python -m unittest discover -s tests/ci -p "test_*.py"` (`23` tests OK), and independent static code review (`fc0eceec`, 1 Medium Rule R04 partial-absence fix + 3 Low fixes resolved). Host OS is Windows; live Linux procfs/sysfs hardware validation remains for Linux CI runners / target hosts.
