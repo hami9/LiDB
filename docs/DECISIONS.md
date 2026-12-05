@@ -393,6 +393,22 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Pure presentation-layer enhancement over existing snapshot counters and `InterfaceRecord` metadata. `#![forbid(unsafe_code)]`, unprivileged read-only behavior, and bounded collection contracts remain unchanged.
 
+## ADR-042 — Interactive Network section focus (`s`/`S`) and independent Interfaces/Routes/Sockets scrolling on Tab 3 (2026-12-05)
+
+**Status:** implemented in Task AG-26.
+
+**Context:** Prior to this change, `Tab 3` (`3: Network`) scrolled only the `Sockets` table via `View::scroll` while `Interfaces` and `Routes` truncated entries beyond `panel_area.height.saturating_sub(3).max(1)`. On narrow/stacked `< 80`-column SSH terminals (where `iface_area` and `route_area` drop to 1–2 visible data rows) or hosts with many interfaces/routes, later entries could not be scrolled directly in the live dashboard.
+
+**Decision:**
+1. Add [`NetworkPanel`](../apps/lidash/src/tui.rs) (`Interfaces`, `Routes`, `Sockets`, defaulting to `Sockets` to preserve existing Tab 3 scroll behavior) alongside per-panel scroll offsets (`iface_scroll`, `route_scroll`, and `scroll`) on [`View`](../apps/lidash/src/tui.rs).
+2. Wire `s`/`S` in `View::handle_key` (outside help, detail modal, and filter input mode on `Tab::Network`) to cycle active panel focus, route `Up/Down`/`j/k`/`n/p`/`PageUp/PageDown`/`Home/End` and `filtered_item_count` through the active panel's filtered slice, and share `reset_scrolls` / `active_scroll_mut` helpers cleanly across tab switches and filter updates.
+3. Unify `Interfaces`, `Routes`, and `Sockets` title/border rendering via [`network_panel_title`](../apps/lidash/src/tui.rs) and [`network_panel_block`](../apps/lidash/src/tui.rs), surfacing `Focus[s]: <panel>` in `Network Diagnostics Status`, monochrome `Modifier::BOLD` borders/titles plus `" *"` focus markers, and `.skip(start).take(data_cap)` paging across all three panels while preserving existing un-scrolled & filtered title contracts.
+
+**Alternatives:** Scrolling all three Network panels from a single offset or keeping `Interfaces`/`Routes` static forces operators with >2 NICs/routes on small terminals to pause and inspect the full-screen modal. Assigning `s` / `S` avoids conflicting with existing global bindings (`Tab`, `Left/Right`, `1..4`, `/`, `c`, `[`/`]`, `n`/`p`).
+
+**Migration / limits:** Presentation-layer navigation over existing bounded collections (`MAX_NETWORK_INTERFACES`, `MAX_NETWORK_ROUTES`, `MAX_NETWORK_SOCKETS`). `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
+
+
 
 
 
