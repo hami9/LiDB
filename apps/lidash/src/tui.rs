@@ -71,6 +71,44 @@ impl Tab {
     }
 }
 
+/// Focusable collection subpanels on the Network overview tab (`s`/`S` cycles focus).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NetworkPanel {
+    Interfaces,
+    Routes,
+    #[default]
+    Sockets,
+}
+
+impl NetworkPanel {
+    /// Cycles forward through Network panels (`Interfaces -> Routes -> Sockets -> Interfaces`).
+    pub fn next(self) -> Self {
+        match self {
+            Self::Interfaces => Self::Routes,
+            Self::Routes => Self::Sockets,
+            Self::Sockets => Self::Interfaces,
+        }
+    }
+
+    /// Cycles backward through Network panels.
+    pub fn prev(self) -> Self {
+        match self {
+            Self::Interfaces => Self::Sockets,
+            Self::Routes => Self::Interfaces,
+            Self::Sockets => Self::Routes,
+        }
+    }
+
+    /// Returns the human-readable panel heading label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Interfaces => "Interfaces",
+            Self::Routes => "Routes",
+            Self::Sockets => "Sockets",
+        }
+    }
+}
+
 /// Maximum number of historical updates retained in memory for TUI time-travel inspection.
 pub const MAX_VIEW_HISTORY: usize = 120;
 
@@ -107,6 +145,9 @@ pub struct View {
     pub help: bool,
     pub detail: bool,
     pub scroll: usize,
+    pub iface_scroll: usize,
+    pub route_scroll: usize,
+    pub network_panel: NetworkPanel,
     pub text_scroll: u16,
     pub(crate) text_page_size: u16,
     pub fixture: bool,
@@ -339,8 +380,33 @@ impl View {
     pub fn clear_filter(&mut self) {
         self.filter.clear();
         self.filtering = false;
+        self.reset_scrolls();
+    }
+
+    /// Resets all table and text scroll positions.
+    fn reset_scrolls(&mut self) {
         self.scroll = 0;
+        self.iface_scroll = 0;
+        self.route_scroll = 0;
         self.text_scroll = 0;
+    }
+
+    /// Returns a mutable reference to the scroll offset for the given Network subpanel (or `self.scroll` on other tabs).
+    fn scroll_mut_for(&mut self, network_panel: NetworkPanel) -> &mut usize {
+        if self.tab == Tab::Network {
+            match network_panel {
+                NetworkPanel::Interfaces => &mut self.iface_scroll,
+                NetworkPanel::Routes => &mut self.route_scroll,
+                NetworkPanel::Sockets => &mut self.scroll,
+            }
+        } else {
+            &mut self.scroll
+        }
+    }
+
+    /// Returns a mutable reference to the active panel's scroll offset.
+    fn active_scroll_mut(&mut self) -> &mut usize {
+        self.scroll_mut_for(self.network_panel)
     }
 
     /// Returns all metrics matching the active filter query, or all metrics if unfiltered.
@@ -435,8 +501,8 @@ impl View {
         }
     }
 
-    /// Counts matching items for the active tab without allocating a filtered vector.
-    fn filtered_item_count(&self) -> usize {
+    /// Counts matching items for the specified Network subpanel (or active tab on non-Network tabs).
+    fn filtered_item_count_for(&self, network_panel: NetworkPanel) -> usize {
         let query = self.filter_display();
         self.update.as_ref().map_or(0, |update| match self.tab {
             Tab::Metrics => match query {
@@ -455,13 +521,31 @@ impl View {
                     None => rows.len(),
                 }
             }
-            Tab::Network => update.network.as_ref().map_or(0, |n| match query {
-                Some(q) => n
-                    .sockets()
-                    .iter()
-                    .filter(|s| filter_matches_socket(s, q))
-                    .count(),
-                None => n.sockets().len(),
+            Tab::Network => update.network.as_ref().map_or(0, |n| match network_panel {
+                NetworkPanel::Interfaces => match query {
+                    Some(q) => n
+                        .interfaces()
+                        .iter()
+                        .filter(|i| filter_matches_interface(i, Some(&update.snapshot), q))
+                        .count(),
+                    None => n.interfaces().len(),
+                },
+                NetworkPanel::Routes => match query {
+                    Some(q) => n
+                        .routes()
+                        .iter()
+                        .filter(|r| filter_matches_route(r, q))
+                        .count(),
+                    None => n.routes().len(),
+                },
+                NetworkPanel::Sockets => match query {
+                    Some(q) => n
+                        .sockets()
+                        .iter()
+                        .filter(|s| filter_matches_socket(s, q))
+                        .count(),
+                    None => n.sockets().len(),
+                },
             }),
             Tab::Ebpf => update.ebpf.as_ref().map_or(0, |e| match query {
                 Some(q) => e
@@ -474,11 +558,19 @@ impl View {
         })
     }
 
+    /// Adjusts the target panel's scroll position bounded to its matching items.
+    fn scroll_panel_by(&mut self, network_panel: NetworkPanel, count: isize) {
+        let max = self
+            .filtered_item_count_for(network_panel)
+            .saturating_sub(1);
+        let scroll = self.scroll_mut_for(network_panel);
+        *scroll = (*scroll).min(max).saturating_add_signed(count).min(max);
+        self.text_scroll = 0;
+    }
+
     /// Adjusts table scroll position by a signed delta bounded to available items on the active tab.
     fn scroll_by(&mut self, count: isize) {
-        let max = self.filtered_item_count().saturating_sub(1);
-        self.scroll = self.scroll.min(max).saturating_add_signed(count).min(max);
-        self.text_scroll = 0;
+        self.scroll_panel_by(self.network_panel, count);
     }
 
     /// Scrolls text views (help and details) by one page up or down.
@@ -512,8 +604,7 @@ impl View {
                 }
                 KeyCode::Backspace => {
                     self.filter.pop();
-                    self.scroll = 0;
-                    self.text_scroll = 0;
+                    self.reset_scrolls();
                 }
                 KeyCode::Char(c)
                     if !c.is_control()
@@ -523,8 +614,7 @@ impl View {
                         && self.filter.chars().count() < MAX_FILTER_LEN =>
                 {
                     self.filter.push(c);
-                    self.scroll = 0;
-                    self.text_scroll = 0;
+                    self.reset_scrolls();
                 }
                 _ => {}
             }
@@ -570,51 +660,49 @@ impl View {
                 self.detail = !self.detail;
                 self.text_scroll = 0;
             }
+            KeyCode::Char('s') if self.tab == Tab::Network && !self.help && !self.detail => {
+                self.network_panel = self.network_panel.next();
+            }
+            KeyCode::Char('S') if self.tab == Tab::Network && !self.help && !self.detail => {
+                self.network_panel = self.network_panel.prev();
+            }
             KeyCode::Tab => {
                 self.tab = self.tab.next();
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::BackTab => {
                 self.tab = self.tab.prev();
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::Char('1') => {
                 self.tab = Tab::Metrics;
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::Char('2') => {
                 self.tab = Tab::CpuMemory;
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::Char('3') => {
                 self.tab = Tab::Network;
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::Char('4') => {
                 self.tab = Tab::Ebpf;
-                self.scroll = 0;
+                self.reset_scrolls();
                 self.detail = false;
-                self.text_scroll = 0;
             }
             KeyCode::Left if !self.help && !self.detail => {
                 self.tab = self.tab.prev();
-                self.scroll = 0;
-                self.text_scroll = 0;
+                self.reset_scrolls();
             }
             KeyCode::Right if !self.help && !self.detail => {
                 self.tab = self.tab.next();
-                self.scroll = 0;
-                self.text_scroll = 0;
+                self.reset_scrolls();
             }
             KeyCode::Down | KeyCode::Char('j') if self.help || self.detail => {
                 self.text_scroll = self.text_scroll.saturating_add(1);
@@ -625,10 +713,20 @@ impl View {
             KeyCode::Down | KeyCode::Char('j') => self.scroll_by(1),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_by(-1),
             KeyCode::Char('n') if !(self.help || (self.detail && self.tab == Tab::CpuMemory)) => {
-                self.scroll_by(1);
+                let target = if self.detail && self.tab == Tab::Network {
+                    NetworkPanel::Sockets
+                } else {
+                    self.network_panel
+                };
+                self.scroll_panel_by(target, 1);
             }
             KeyCode::Char('p') if !(self.help || (self.detail && self.tab == Tab::CpuMemory)) => {
-                self.scroll_by(-1);
+                let target = if self.detail && self.tab == Tab::Network {
+                    NetworkPanel::Sockets
+                } else {
+                    self.network_panel
+                };
+                self.scroll_panel_by(target, -1);
             }
             KeyCode::PageDown if self.help || self.detail => self.scroll_text_page(true),
             KeyCode::PageUp if self.help || self.detail => self.scroll_text_page(false),
@@ -638,7 +736,7 @@ impl View {
                 self.text_scroll = 0;
             }
             KeyCode::Home => {
-                self.scroll = 0;
+                *self.active_scroll_mut() = 0;
                 self.text_scroll = 0;
             }
             KeyCode::End if self.help || self.detail => {
@@ -794,6 +892,11 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                     "[Filter: \"{q}\" (c to clear)] | q quit | Up/Dn / PgUp/PgDn scroll text | n/p item"
                 )
             }
+        } else if view.tab == Tab::Network {
+            format!(
+                "[Filter: \"{q}\" (c to clear)] | q quit | / search | s focus ({}) | Tab / 1-4 tab | ? help | Up/Down scroll",
+                view.network_panel.label()
+            )
         } else {
             format!(
                 "[Filter: \"{q}\" (c to clear)] | q quit | / search | Tab / 1-4 tab | ? help | Enter detail | Up/Down scroll"
@@ -802,20 +905,25 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     } else {
         let shortcuts = if view.help {
-            "q quit | Up/Dn / PgUp/PgDn scroll text"
+            "q quit | Up/Dn / PgUp/PgDn scroll text".to_owned()
         } else if view.detail {
             if view.tab == Tab::CpuMemory {
-                "q quit | Up/Dn / PgUp/PgDn scroll text | Enter returns"
+                "q quit | Up/Dn / PgUp/PgDn scroll text | Enter returns".to_owned()
             } else {
-                "q quit | Up/Dn / PgUp/PgDn scroll text | n/p item"
+                "q quit | Up/Dn / PgUp/PgDn scroll text | n/p item".to_owned()
             }
+        } else if view.tab == Tab::Network {
+            format!(
+                "q quit | / search | s focus ({}) | Tab / 1-4 tab | Space pause | [ / ] history | ? help | Up/Down scroll",
+                view.network_panel.label()
+            )
         } else {
-            "q quit | / search | Tab / 1-4 tab | Space pause | [ / ] history | ? help | Enter detail | Up/Down scroll"
+            "q quit | / search | Tab / 1-4 tab | Space pause | [ / ] history | ? help | Enter detail | Up/Down scroll".to_owned()
         };
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     }
     if view.help {
-        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
+        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\ns, S: cycle active Network section (Interfaces / Routes / Sockets) for scrolling on Tab 3\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
         let help_body = if area.width >= 96 {
             format!("{}\n\n{}", crate::config::ASCII_LOGO, HELP_TEXT)
         } else {
@@ -952,6 +1060,9 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
             frame,
             update.network.as_ref(),
             Some(&update.snapshot),
+            view.network_panel,
+            view.iface_scroll,
+            view.route_scroll,
             view.scroll,
             filter_label,
             layout[1],
@@ -2319,63 +2430,109 @@ fn draw_cpu_mem(
     }
 }
 
-/// Builds a border-safe title for a non-scrolled collection subpanel (Interfaces or Routes).
-fn collection_panel_title(
-    kind: &str,
-    area_width: u16,
-    shown: usize,
+/// Visible range and collection counts for a scrollable Network panel.
+#[derive(Clone, Copy)]
+struct CollectionWindow {
+    start: usize,
+    end: usize,
     matched: usize,
     total: usize,
+}
+
+/// Builds a border-safe title for a scrollable Network subpanel (`Interfaces`, `Routes`, or `Sockets`).
+fn network_panel_title(
+    panel: NetworkPanel,
+    area_width: u16,
+    win: CollectionWindow,
     filter_query: Option<&str>,
+    focused: bool,
 ) -> String {
-    if total == 0 {
-        return format!(" {kind} (0) ");
+    let kind = panel.label();
+    let focus_tag = if focused { " *" } else { "" };
+    if win.total == 0 {
+        return pick_fitting_title(
+            area_width,
+            &[&|| format!(" {kind} (0){focus_tag} ")],
+            &|| format!(" {kind} (0) "),
+        );
     }
-    if matched == 0 {
+    if win.matched == 0 {
         let q = filter_query.unwrap_or("");
         return pick_fitting_title(
             area_width,
-            &[&|| format!(" {kind} (0 of {total}) [Filter: \"{q}\"] ")],
-            &|| format!(" {kind} (0/{total}) "),
+            &[
+                &|| format!(" {kind} (0 of {}) [Filter: \"{q}\"]{focus_tag} ", win.total),
+                &|| format!(" {kind} (0/{}){focus_tag} ", win.total),
+            ],
+            &|| format!(" {kind} (0/{}) ", win.total),
         );
     }
+    let show_range = win.start > 0 || win.end < win.matched || panel == NetworkPanel::Sockets;
+    let range_or_count = if show_range {
+        format!("{}..{} of {}", win.start + 1, win.end, win.matched)
+    } else {
+        format!("({})", win.matched)
+    };
     if let Some(q) = filter_query {
         return pick_fitting_title(
             area_width,
             &[
                 &|| {
-                    if matched > shown {
-                        format!(
-                            " {kind} (showing {shown} of {matched}) [Filter: \"{q}\" ({matched}/{total} matched)] "
-                        )
-                    } else {
-                        format!(
-                            " {kind} ({matched}) [Filter: \"{q}\" ({matched}/{total} matched)] "
-                        )
-                    }
+                    format!(
+                        " {kind} {range_or_count} [Filter: \"{q}\" ({}/{} matched)]{focus_tag} ",
+                        win.matched, win.total
+                    )
                 },
-                &|| format!(" {kind} ({matched}/{total}) [Filter: \"{q}\"] "),
+                &|| {
+                    format!(
+                        " {kind} ({}/{}) [Filter: \"{q}\"]{focus_tag} ",
+                        win.matched, win.total
+                    )
+                },
+                &|| format!(" {kind} ({}/{}){focus_tag} ", win.matched, win.total),
             ],
-            &|| format!(" {kind} ({matched}/{total}) "),
+            &|| format!(" {kind} ({}/{}) ", win.matched, win.total),
         );
     }
-    if total > shown {
+    if show_range {
+        let visible = win.end.saturating_sub(win.start);
         pick_fitting_title(
             area_width,
-            &[&|| format!(" {kind} (showing {shown} of {total}) ")],
-            &|| format!(" {kind} ({shown}/{total}) "),
+            &[&|| format!(" {kind} {range_or_count}{focus_tag} "), &|| {
+                format!(" {kind} ({visible}/{}){focus_tag} ", win.total)
+            }],
+            &|| format!(" {kind} ({visible}/{}) ", win.total),
         )
     } else {
-        format!(" {kind} ({total}) ")
+        pick_fitting_title(
+            area_width,
+            &[&|| format!(" {kind} ({}){focus_tag} ", win.total)],
+            &|| format!(" {kind} ({}) ", win.total),
+        )
+    }
+}
+
+/// Builds a bordered Block with monochrome bold emphasis when focused.
+fn network_panel_block<'a>(title: String, focused: bool) -> Block<'a> {
+    let block = Block::default().title(title).borders(Borders::ALL);
+    if focused {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        block.border_style(bold).title_style(bold)
+    } else {
+        block
     }
 }
 
 /// Renders the dedicated Network overview dashboard tab.
+#[allow(clippy::too_many_arguments)]
 fn draw_network(
     frame: &mut Frame<'_>,
     network: Option<&lidb_core::network::NetworkReport>,
     snapshot: Option<&Snapshot>,
-    scroll: usize,
+    network_panel: NetworkPanel,
+    iface_scroll: usize,
+    route_scroll: usize,
+    socket_scroll: usize,
     filter_query: Option<&str>,
     area: Rect,
 ) {
@@ -2430,7 +2587,8 @@ fn draw_network(
     };
 
     let summary_text = format!(
-        "{ns_desc} │ Ifaces: {} (dropped: {}) │ Routes: {} (dropped: {}) │ Sockets: {} (dropped: {})",
+        "{ns_desc} │ Focus[s]: {} │ Ifaces: {} (dropped: {}) │ Routes: {} (dropped: {}) │ Sockets: {} (dropped: {})",
+        network_panel.label(),
         report.interfaces_status().as_str(),
         report.dropped_interfaces(),
         report.routes_status().as_str(),
@@ -2490,16 +2648,22 @@ fn draw_network(
     let iface_data_cap = iface_area.height.saturating_sub(3).max(1) as usize;
     let route_data_cap = route_area.height.saturating_sub(3).max(1) as usize;
 
-    let shown_ifaces = iface_count.min(iface_data_cap);
-    let iface_title = collection_panel_title(
-        "Interfaces",
+    let iface_start = clamp_scroll(iface_scroll, iface_count);
+    let iface_end = iface_start.saturating_add(iface_data_cap).min(iface_count);
+    let iface_focused = network_panel == NetworkPanel::Interfaces;
+    let iface_title = network_panel_title(
+        NetworkPanel::Interfaces,
         iface_area.width,
-        shown_ifaces,
-        iface_count,
-        total_iface_count,
+        CollectionWindow {
+            start: iface_start,
+            end: iface_end,
+            matched: iface_count,
+            total: total_iface_count,
+        },
         filter_query,
+        iface_focused,
     );
-    let iface_block = Block::default().title(iface_title).borders(Borders::ALL);
+    let iface_block = network_panel_block(iface_title, iface_focused);
 
     if total_iface_count > 0 && iface_count == 0 {
         let q = filter_query.unwrap_or("");
@@ -2555,6 +2719,7 @@ fn draw_network(
 
         let iface_rows: Vec<Row> = filtered_ifaces
             .iter()
+            .skip(iface_start)
             .take(iface_data_cap)
             .map(|iface| {
                 let name = iface.name();
@@ -2587,16 +2752,22 @@ fn draw_network(
         frame.render_widget(iface_table, iface_area);
     }
 
-    let shown_routes = route_count.min(route_data_cap);
-    let route_title = collection_panel_title(
-        "Routes",
+    let route_start = clamp_scroll(route_scroll, route_count);
+    let route_end = route_start.saturating_add(route_data_cap).min(route_count);
+    let route_focused = network_panel == NetworkPanel::Routes;
+    let route_title = network_panel_title(
+        NetworkPanel::Routes,
         route_area.width,
-        shown_routes,
-        route_count,
-        total_route_count,
+        CollectionWindow {
+            start: route_start,
+            end: route_end,
+            matched: route_count,
+            total: total_route_count,
+        },
         filter_query,
+        route_focused,
     );
-    let route_block = Block::default().title(route_title).borders(Borders::ALL);
+    let route_block = network_panel_block(route_title, route_focused);
 
     if total_route_count > 0 && route_count == 0 {
         let q = filter_query.unwrap_or("");
@@ -2611,6 +2782,7 @@ fn draw_network(
     } else {
         let route_rows: Vec<Row> = filtered_routes
             .iter()
+            .skip(route_start)
             .take(route_data_cap)
             .map(|route| {
                 let dst = format!("{}/{}", route.destination(), route.prefix_len());
@@ -2639,47 +2811,22 @@ fn draw_network(
     }
 
     let sock_data_cap = rows[2].height.saturating_sub(3).max(1) as usize;
-    let start = clamp_scroll(scroll, socket_count);
+    let start = clamp_scroll(socket_scroll, socket_count);
     let end = start.saturating_add(sock_data_cap).min(socket_count);
-    let title = match filter_query {
-        Some(q) if total_socket_count > 0 => {
-            if socket_count == 0 {
-                pick_fitting_title(
-                    rows[2].width,
-                    &[&|| format!(" Sockets (0 of {total_socket_count}) [Filter: \"{q}\"] ")],
-                    &|| format!(" Sockets (0/{total_socket_count}) "),
-                )
-            } else {
-                pick_fitting_title(
-                    rows[2].width,
-                    &[
-                        &|| {
-                            format!(
-                                " Sockets {}..{} of {socket_count} [Filter: \"{q}\" ({socket_count}/{total_socket_count} matched)] ",
-                                start + 1,
-                                end
-                            )
-                        },
-                        &|| {
-                            format!(
-                                " Sockets ({socket_count}/{total_socket_count}) [Filter: \"{q}\"] "
-                            )
-                        },
-                    ],
-                    &|| format!(" Sockets ({socket_count}/{total_socket_count}) "),
-                )
-            }
-        }
-        _ => {
-            if socket_count == 0 {
-                " Sockets (0) ".to_string()
-            } else {
-                format!(" Sockets {}..{} of {socket_count} ", start + 1, end)
-            }
-        }
-    };
-
-    let socket_block = Block::default().title(title).borders(Borders::ALL);
+    let sock_focused = network_panel == NetworkPanel::Sockets;
+    let title = network_panel_title(
+        NetworkPanel::Sockets,
+        rows[2].width,
+        CollectionWindow {
+            start,
+            end,
+            matched: socket_count,
+            total: total_socket_count,
+        },
+        filter_query,
+        sock_focused,
+    );
+    let socket_block = network_panel_block(title, sock_focused);
 
     if total_socket_count > 0 && socket_count == 0 {
         if let Some(q) = filter_query {
@@ -5491,5 +5638,227 @@ mod tests {
         assert!(filtered_err_drop.contains("eth0"));
         assert!(!filtered_err_drop.contains("wg0"));
         assert!(filtered_err_drop.contains("Interfaces (1) [Filter: \"3/12\" (1/2 matched)]"));
+    }
+
+    #[test]
+    fn network_panel_focus_and_independent_scrolling() {
+        use lidb_core::network::{
+            InterfaceOperState, InterfaceRecord, NetworkReport, RouteRecord, SocketProtocol,
+            SocketRecord, SocketState, SourceAvailability,
+        };
+        use std::net::{IpAddr, Ipv4Addr};
+
+        let mut net_report = NetworkReport::new(100, 20, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::Available);
+        net_report.set_sockets_status(SourceAvailability::Available);
+
+        for i in 0..7u8 {
+            net_report
+                .push_interface(
+                    InterfaceRecord::new(format!("nic{i}"), InterfaceOperState::Up)
+                        .unwrap()
+                        .with_mtu(1500),
+                )
+                .unwrap();
+        }
+        for i in 0..5u8 {
+            net_report
+                .push_route(
+                    RouteRecord::new(
+                        IpAddr::V4(Ipv4Addr::new(10, 0, i, 0)),
+                        24,
+                        format!("eth{i}"),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+        for i in 0..4u16 {
+            net_report
+                .push_socket(SocketRecord::new(
+                    SocketProtocol::Tcp,
+                    IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                    8000 + i,
+                    SocketState::Listen,
+                ))
+                .unwrap();
+        }
+
+        let mut view = View {
+            update: Some(Update {
+                snapshot: Snapshot::new(0, 10, SnapshotMode::Fixture),
+                network: Some(net_report),
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            }),
+            tab: Tab::Network,
+            fixture: true,
+            ..View::default()
+        };
+
+        let press = |code| event::KeyEvent::from(code);
+        assert_eq!(view.network_panel, NetworkPanel::Sockets);
+
+        // `s` / `S` cycles Network subpanels (`Sockets -> Interfaces -> Routes -> Sockets`)
+        assert!(!view.handle_key(press(KeyCode::Char('s'))));
+        assert_eq!(view.network_panel, NetworkPanel::Interfaces);
+        assert!(!view.handle_key(press(KeyCode::Char('s'))));
+        assert_eq!(view.network_panel, NetworkPanel::Routes);
+        assert!(!view.handle_key(press(KeyCode::Char('s'))));
+        assert_eq!(view.network_panel, NetworkPanel::Sockets);
+        assert!(!view.handle_key(press(KeyCode::Char('S'))));
+        assert_eq!(view.network_panel, NetworkPanel::Routes);
+        assert!(!view.handle_key(press(KeyCode::Char('S'))));
+        assert_eq!(view.network_panel, NetworkPanel::Interfaces);
+
+        // Guards: `s` does not switch section in help/detail/filter or other tabs
+        view.help = true;
+        view.handle_key(press(KeyCode::Char('s')));
+        assert_eq!(view.network_panel, NetworkPanel::Interfaces);
+        view.help = false;
+        view.detail = true;
+        view.handle_key(press(KeyCode::Char('s')));
+        assert_eq!(view.network_panel, NetworkPanel::Interfaces);
+        view.detail = false;
+
+        // Scroll Interfaces independently: 7 interfaces -> max index 6
+        view.handle_key(press(KeyCode::Down));
+        view.handle_key(press(KeyCode::Char('j')));
+        assert_eq!(view.iface_scroll, 2);
+        assert_eq!(view.route_scroll, 0);
+        assert_eq!(view.scroll, 0);
+
+        // Render 120x20: header=3, footer=1, body=16 -> summary=3, rows[1]=7 (iface_data_cap=4), rows[2]=6
+        let mut term = Terminal::new(TestBackend::new(120, 20)).unwrap();
+        term.draw(|frame| draw(frame, &mut view)).unwrap();
+        let buf = term.backend().buffer();
+        let rows: Vec<String> = buf
+            .content
+            .chunks(120)
+            .map(|r| r.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let out = rows.join("\n");
+        assert!(out.contains("Focus[s]: Interfaces"));
+        assert!(out.contains("s focus (Interfaces)"));
+        assert!(out.contains("Interfaces 3..6 of 7 *"));
+        assert!(out.contains("nic2"));
+        assert!(out.contains("nic5"));
+        assert!(!out.contains("nic0"));
+        assert!(!out.contains("nic6"));
+
+        // Focused Interfaces title uses BOLD modifier while unfocused Routes does not
+        let panel_row_idx = rows
+            .iter()
+            .position(|r| r.contains("Interfaces 3..6 of 7 *"))
+            .unwrap();
+        let char_col = |line: &str, pat: &str| line[..line.find(pat).unwrap()].chars().count();
+        let iface_title_col = char_col(&rows[panel_row_idx], "Interfaces");
+        let routes_title_col = char_col(&rows[panel_row_idx], "Routes");
+        assert!(buf.content[panel_row_idx * 120 + iface_title_col]
+            .modifier
+            .contains(Modifier::BOLD));
+        assert!(!buf.content[panel_row_idx * 120 + routes_title_col]
+            .modifier
+            .contains(Modifier::BOLD));
+
+        // End / Home respect active panel
+        view.handle_key(press(KeyCode::End));
+        assert_eq!(view.iface_scroll, 6);
+        view.handle_key(press(KeyCode::Home));
+        assert_eq!(view.iface_scroll, 0);
+
+        // Switch to Routes and scroll past initial rows, including < 80 stacked layout
+        view.handle_key(press(KeyCode::Char('s')));
+        assert_eq!(view.network_panel, NetworkPanel::Routes);
+        view.handle_key(press(KeyCode::Down));
+        view.handle_key(press(KeyCode::Down));
+        assert_eq!(view.route_scroll, 2);
+        let routes_wide = render(120, 20, &mut view);
+        assert!(routes_wide.contains("Focus[s]: Routes"));
+        assert!(routes_wide.contains("Routes 3..5 of 5 *"));
+        assert!(routes_wide.contains("10.0.2.0/24"));
+        assert!(routes_wide.contains("10.0.4.0/24"));
+        assert!(!routes_wide.contains("10.0.0.0/24"));
+
+        let routes_stacked = render(76, 22, &mut view);
+        assert!(routes_stacked.contains("Routes 3..3 of 5 *"));
+        assert!(routes_stacked.contains("10.0.2.0/24"));
+
+        // Filtering clamps active Route scroll cleanly ("eth3" matches 1 route)
+        view.filter = "eth3".to_string();
+        view.route_scroll = 10;
+        view.scroll_by(-1);
+        assert_eq!(view.route_scroll, 0);
+        let filtered_routes = render(120, 20, &mut view);
+        assert!(filtered_routes.contains("Routes (1) [Filter: \"eth3\" (1/5 matched)] *"));
+        assert!(filtered_routes.contains("10.0.3.0/24"));
+
+        // In Tab::Network detail modal (`Socket detail`), `n`/`p` steps Sockets (`scroll`) even when Interfaces/Routes is focused
+        view.filter.clear();
+        view.route_scroll = 2;
+        view.scroll = 0;
+        view.detail = true;
+        view.handle_key(press(KeyCode::Char('n')));
+        assert_eq!(view.scroll, 1);
+        assert_eq!(view.route_scroll, 2);
+        view.handle_key(press(KeyCode::Char('p')));
+        assert_eq!(view.scroll, 0);
+        assert_eq!(view.route_scroll, 2);
+        view.detail = false;
+
+        // Switching tabs resets all table scroll positions cleanly
+        view.handle_key(press(KeyCode::Tab));
+        assert_eq!(view.tab, Tab::Ebpf);
+        assert_eq!(view.iface_scroll, 0);
+        assert_eq!(view.route_scroll, 0);
+        assert_eq!(view.scroll, 0);
+    }
+
+    #[test]
+    fn network_panel_title_handles_window_focus_and_narrow_fallbacks() {
+        let win = CollectionWindow {
+            start: 2,
+            end: 5,
+            matched: 8,
+            total: 10,
+        };
+        let wide = network_panel_title(NetworkPanel::Interfaces, 80, win, Some("eth"), true);
+        assert_eq!(
+            wide,
+            " Interfaces 3..5 of 8 [Filter: \"eth\" (8/10 matched)] * "
+        );
+
+        let tight = network_panel_title(NetworkPanel::Routes, 18, win, Some("eth"), true);
+        assert_eq!(tight, " Routes (8/10) ");
+
+        let unfiltered_tight = network_panel_title(
+            NetworkPanel::Interfaces,
+            20,
+            CollectionWindow {
+                start: 2,
+                end: 6,
+                matched: 7,
+                total: 7,
+            },
+            None,
+            true,
+        );
+        assert_eq!(unfiltered_tight, " Interfaces (4/7) ");
+
+        let empty_tight = network_panel_title(
+            NetworkPanel::Interfaces,
+            22,
+            CollectionWindow {
+                start: 0,
+                end: 0,
+                matched: 0,
+                total: 2,
+            },
+            Some("eth"),
+            true,
+        );
+        assert_eq!(empty_tight, " Interfaces (0/2) * ");
     }
 }
