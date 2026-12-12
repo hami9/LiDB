@@ -1,8 +1,10 @@
 # LiDashBoard (LiDB)
 
-**A local, read-only Linux diagnostic tool for the terminal.**
+**A Rust terminal dashboard and read-only diagnostics CLI for Linux.**
 
-LiDB provides a runnable foundation for developers, VPS owners and system operators inspecting a Linux host over SSH. The core collects CPU, memory, load, uptime, disk, network-interface and pressure observations without a cloud account, a daemon or elevated privileges. Missing data is reported with a reason instead of a fabricated zero.
+Use LiDB locally or over SSH to inspect CPU, memory, load, uptime, disk I/O, network interfaces and pressure. The core diagnostics do not require root, a daemon or a cloud account. When a metric is unavailable, LiDB explains why instead of reporting a misleading zero.
+
+Choose `lidash` for the interactive dashboard, `lidash snapshot --json` for a machine-readable snapshot, or `lidash doctor` to see which collectors are available on the current host.
 
 Official standalone precompiled binary releases with cryptographic checksums are available on [GitHub Releases](https://github.com/hami9/LiDB/releases). Native Linux x86_64 and aarch64 pass automated CI release gates; see the [compatibility matrix](docs/SUPPORT_MATRIX.md) and [packaging guide](docs/PACKAGING.md) for detailed platform evidence.
 
