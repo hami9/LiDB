@@ -107,6 +107,15 @@ impl NetworkPanel {
             Self::Sockets => "Sockets",
         }
     }
+
+    /// Returns the Enter-modal title prefix matching this panel.
+    pub fn detail_heading(self) -> &'static str {
+        match self {
+            Self::Interfaces => "Interface detail",
+            Self::Routes => "Route detail",
+            Self::Sockets => "Socket detail",
+        }
+    }
 }
 
 /// Maximum number of historical updates retained in memory for TUI time-travel inspection.
@@ -391,10 +400,23 @@ impl View {
         self.text_scroll = 0;
     }
 
-    /// Returns a mutable reference to the scroll offset for the given Network subpanel (or `self.scroll` on other tabs).
-    fn scroll_mut_for(&mut self, network_panel: NetworkPanel) -> &mut usize {
+    /// Returns the current scroll offset for the active tab and Network section.
+    fn active_scroll(&self) -> usize {
         if self.tab == Tab::Network {
-            match network_panel {
+            match self.network_panel {
+                NetworkPanel::Interfaces => self.iface_scroll,
+                NetworkPanel::Routes => self.route_scroll,
+                NetworkPanel::Sockets => self.scroll,
+            }
+        } else {
+            self.scroll
+        }
+    }
+
+    /// Returns a mutable reference to the scroll offset for the active tab and Network section.
+    fn active_scroll_mut(&mut self) -> &mut usize {
+        if self.tab == Tab::Network {
+            match self.network_panel {
                 NetworkPanel::Interfaces => &mut self.iface_scroll,
                 NetworkPanel::Routes => &mut self.route_scroll,
                 NetworkPanel::Sockets => &mut self.scroll,
@@ -402,11 +424,6 @@ impl View {
         } else {
             &mut self.scroll
         }
-    }
-
-    /// Returns a mutable reference to the active panel's scroll offset.
-    fn active_scroll_mut(&mut self) -> &mut usize {
-        self.scroll_mut_for(self.network_panel)
     }
 
     /// Returns all metrics matching the active filter query, or all metrics if unfiltered.
@@ -501,8 +518,8 @@ impl View {
         }
     }
 
-    /// Counts matching items for the specified Network subpanel (or active tab on non-Network tabs).
-    fn filtered_item_count_for(&self, network_panel: NetworkPanel) -> usize {
+    /// Counts matching items for the active tab and Network subpanel without allocating a filtered vector.
+    fn filtered_item_count(&self) -> usize {
         let query = self.filter_display();
         self.update.as_ref().map_or(0, |update| match self.tab {
             Tab::Metrics => match query {
@@ -521,32 +538,35 @@ impl View {
                     None => rows.len(),
                 }
             }
-            Tab::Network => update.network.as_ref().map_or(0, |n| match network_panel {
-                NetworkPanel::Interfaces => match query {
-                    Some(q) => n
-                        .interfaces()
-                        .iter()
-                        .filter(|i| filter_matches_interface(i, Some(&update.snapshot), q))
-                        .count(),
-                    None => n.interfaces().len(),
-                },
-                NetworkPanel::Routes => match query {
-                    Some(q) => n
-                        .routes()
-                        .iter()
-                        .filter(|r| filter_matches_route(r, q))
-                        .count(),
-                    None => n.routes().len(),
-                },
-                NetworkPanel::Sockets => match query {
-                    Some(q) => n
-                        .sockets()
-                        .iter()
-                        .filter(|s| filter_matches_socket(s, q))
-                        .count(),
-                    None => n.sockets().len(),
-                },
-            }),
+            Tab::Network => update
+                .network
+                .as_ref()
+                .map_or(0, |n| match self.network_panel {
+                    NetworkPanel::Interfaces => match query {
+                        Some(q) => n
+                            .interfaces()
+                            .iter()
+                            .filter(|i| filter_matches_interface(i, Some(&update.snapshot), q))
+                            .count(),
+                        None => n.interfaces().len(),
+                    },
+                    NetworkPanel::Routes => match query {
+                        Some(q) => n
+                            .routes()
+                            .iter()
+                            .filter(|r| filter_matches_route(r, q))
+                            .count(),
+                        None => n.routes().len(),
+                    },
+                    NetworkPanel::Sockets => match query {
+                        Some(q) => n
+                            .sockets()
+                            .iter()
+                            .filter(|s| filter_matches_socket(s, q))
+                            .count(),
+                        None => n.sockets().len(),
+                    },
+                }),
             Tab::Ebpf => update.ebpf.as_ref().map_or(0, |e| match query {
                 Some(q) => e
                     .events()
@@ -558,19 +578,12 @@ impl View {
         })
     }
 
-    /// Adjusts the target panel's scroll position bounded to its matching items.
-    fn scroll_panel_by(&mut self, network_panel: NetworkPanel, count: isize) {
-        let max = self
-            .filtered_item_count_for(network_panel)
-            .saturating_sub(1);
-        let scroll = self.scroll_mut_for(network_panel);
+    /// Adjusts the active panel's scroll position bounded to its matching items.
+    fn scroll_by(&mut self, count: isize) {
+        let max = self.filtered_item_count().saturating_sub(1);
+        let scroll = self.active_scroll_mut();
         *scroll = (*scroll).min(max).saturating_add_signed(count).min(max);
         self.text_scroll = 0;
-    }
-
-    /// Adjusts table scroll position by a signed delta bounded to available items on the active tab.
-    fn scroll_by(&mut self, count: isize) {
-        self.scroll_panel_by(self.network_panel, count);
     }
 
     /// Scrolls text views (help and details) by one page up or down.
@@ -713,20 +726,10 @@ impl View {
             KeyCode::Down | KeyCode::Char('j') => self.scroll_by(1),
             KeyCode::Up | KeyCode::Char('k') => self.scroll_by(-1),
             KeyCode::Char('n') if !(self.help || (self.detail && self.tab == Tab::CpuMemory)) => {
-                let target = if self.detail && self.tab == Tab::Network {
-                    NetworkPanel::Sockets
-                } else {
-                    self.network_panel
-                };
-                self.scroll_panel_by(target, 1);
+                self.scroll_by(1);
             }
             KeyCode::Char('p') if !(self.help || (self.detail && self.tab == Tab::CpuMemory)) => {
-                let target = if self.detail && self.tab == Tab::Network {
-                    NetworkPanel::Sockets
-                } else {
-                    self.network_panel
-                };
-                self.scroll_panel_by(target, -1);
+                self.scroll_by(-1);
             }
             KeyCode::PageDown if self.help || self.detail => self.scroll_text_page(true),
             KeyCode::PageUp if self.help || self.detail => self.scroll_text_page(false),
@@ -923,7 +926,7 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     }
     if view.help {
-        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\ns, S: cycle active Network section (Interfaces / Routes / Sockets) for scrolling on Tab 3\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
+        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\ns, S: cycle active Network section (Interfaces / Routes / Sockets) for scrolling and Enter detail inspection on Tab 3\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
         let help_body = if area.width >= 96 {
             format!("{}\n\n{}", crate::config::ASCII_LOGO, HELP_TEXT)
         } else {
@@ -976,15 +979,17 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                 (text, title)
             }
             Tab::Network => {
+                let heading = view.network_panel.detail_heading();
                 let title = match filter_label {
-                    Some(q) => format!(" Socket detail [Filter: \"{q}\"] | Enter returns "),
-                    None => " Socket detail | Enter returns ".to_string(),
+                    Some(q) => format!(" {heading} [Filter: \"{q}\"] | Enter returns "),
+                    None => format!(" {heading} | Enter returns "),
                 };
                 (
                     format_network_detail(
                         update.network.as_ref(),
                         &update.snapshot,
-                        view.scroll,
+                        view.network_panel,
+                        view.active_scroll(),
                         filter_label,
                     ),
                     title,
@@ -1582,11 +1587,59 @@ fn format_cpu_memory_detail(snapshot: &Snapshot, filter_query: Option<&str>) -> 
     )
 }
 
+/// Appends complete interface link, rate, byte, error, and drop telemetry lines.
+fn write_interface_summary(detail: &mut String, iface: &InterfaceRecord, snapshot: &Snapshot) {
+    let name = iface.name();
+    let (rx_rate, tx_rate) = interface_rates(name, Some(snapshot));
+    let rx_bytes = find_metric(snapshot, &format!("network.{name}.rx.bytes"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let tx_bytes = find_metric(snapshot, &format!("network.{name}.tx.bytes"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let rx_err = find_metric(snapshot, &format!("network.{name}.rx.errors"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let tx_err = find_metric(snapshot, &format!("network.{name}.tx.errors"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let rx_drop = find_metric(snapshot, &format!("network.{name}.rx.drops"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let tx_drop = find_metric(snapshot, &format!("network.{name}.tx.drops"))
+        .map_or_else(|| "-".to_owned(), value_text);
+    let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
+    let mac = iface.mac_address().map_or("-".into(), |m| m.to_string());
+    let speed = iface
+        .speed_mbps()
+        .map_or("-".into(), |s| format!("{s} Mbps"));
+    let flags = if iface.flags().is_empty() {
+        "-".to_string()
+    } else {
+        format!("<{}>", iface.flags().join(","))
+    };
+    let _ = write!(
+        detail,
+        "Interface: {}: state {}\nState: {}\nMTU: {}\nMAC: {}\nSpeed: {}\nFlags: {}\nRX Rate: {} (total: {} B, err: {}, drop: {})\nTX Rate: {} (total: {} B, err: {}, drop: {})",
+        name,
+        iface.oper_state().as_str(),
+        iface.oper_state().as_str(),
+        mtu,
+        mac,
+        speed,
+        flags,
+        rx_rate,
+        rx_bytes,
+        rx_err,
+        rx_drop,
+        tx_rate,
+        tx_bytes,
+        tx_err,
+        tx_drop,
+    );
+}
+
 /// Formats a comprehensive deep-dive network subsystem summary for the Network tab.
 fn format_network_detail(
     report: Option<&lidb_core::network::NetworkReport>,
     snapshot: &Snapshot,
-    selected_socket_idx: usize,
+    network_panel: NetworkPanel,
+    selected_idx: usize,
     filter_query: Option<&str>,
 ) -> String {
     let Some(report) = report else {
@@ -1614,54 +1667,125 @@ fn format_network_detail(
             .collect(),
         None => sockets.iter().collect(),
     };
+    let filtered_ifaces: Vec<&InterfaceRecord> = match filter_query {
+        Some(q) => ifaces
+            .iter()
+            .filter(|iface| filter_matches_interface(iface, Some(snapshot), q))
+            .collect(),
+        None => ifaces.iter().collect(),
+    };
+    let filtered_routes: Vec<&RouteRecord> = match filter_query {
+        Some(q) => routes
+            .iter()
+            .filter(|route| filter_matches_route(route, q))
+            .collect(),
+        None => routes.iter().collect(),
+    };
+    let filter_tag = match filter_query {
+        Some(q) => format!(" [Filter: \"{q}\"]"),
+        None => String::new(),
+    };
 
-    // Section 1: Selected Socket Inspection
-    let sock_start = clamp_scroll(selected_socket_idx, filtered_sockets.len());
-
-    if let Some(sock) = filtered_sockets.get(sock_start) {
-        let local = crate::output::format_socket_endpoint(sock.local_address(), sock.local_port());
-        let remote = match (sock.remote_address(), sock.remote_port()) {
-            (Some(addr), Some(port)) => crate::output::format_socket_endpoint(addr, port),
-            _ => "*".to_owned(),
-        };
-        let ino = sock.inode().map_or("-".into(), |i| i.to_string());
-        let filter_tag = match filter_query {
-            Some(q) => format!(" [Filter: \"{q}\"]"),
-            None => String::new(),
-        };
-        let _ = write!(
-            detail,
-            "--- Selected Socket [{}/{}]{filter_tag} ---\nProtocol: {}\nLocal Endpoint: {}\nRemote Endpoint: {}\nState: {}\nInode: {}\nNetwork Namespace: {}",
-            sock_start + 1,
-            filtered_sockets.len(),
-            sock.protocol().as_str(),
-            local,
-            remote,
-            sock.state().as_str(),
-            ino,
-            ns_desc
-        );
-    } else if let Some(q) = filter_query.filter(|_| !sockets.is_empty()) {
-        let _ = write!(
-            detail,
-            "--- Selected Socket ---\nNo network sockets match filter \"{q}\" ({} total sockets)",
-            sockets.len()
-        );
-    } else if ifaces.is_empty() && routes.is_empty() {
-        detail.push_str("No network sockets or interfaces collected");
-    } else {
-        detail.push_str("--- Selected Socket ---\nNo network sockets collected");
+    // Section 1: Selected Item Inspection aligned with active NetworkPanel focus
+    match network_panel {
+        NetworkPanel::Interfaces => {
+            let iface_start = clamp_scroll(selected_idx, filtered_ifaces.len());
+            if let Some(iface) = filtered_ifaces.get(iface_start) {
+                let _ = writeln!(
+                    detail,
+                    "--- Selected Interface [{}/{}]{filter_tag} ---",
+                    iface_start + 1,
+                    filtered_ifaces.len(),
+                );
+                write_interface_summary(&mut detail, iface, snapshot);
+                let _ = write!(detail, "\nNetwork Namespace: {ns_desc}");
+            } else if let Some(q) = filter_query.filter(|_| !ifaces.is_empty()) {
+                let _ = write!(
+                    detail,
+                    "--- Selected Interface ---\nNo network interfaces match filter \"{q}\" ({} total interfaces)",
+                    ifaces.len()
+                );
+            } else if sockets.is_empty() && routes.is_empty() {
+                detail.push_str("No network sockets or interfaces collected");
+            } else {
+                detail.push_str("--- Selected Interface ---\nNo network interfaces collected");
+            }
+        }
+        NetworkPanel::Routes => {
+            let route_start = clamp_scroll(selected_idx, filtered_routes.len());
+            if let Some(route) = filtered_routes.get(route_start) {
+                let dst = format!("{}/{}", route.destination(), route.prefix_len());
+                let gw = route
+                    .gateway()
+                    .map_or("direct / on-link".into(), |g| g.to_string());
+                let metric = route.metric().map_or("-".into(), |m| m.to_string());
+                let src = match (route.source_prefix(), route.source_prefix_len()) {
+                    (Some(ip), Some(len)) => format!("{ip}/{len}"),
+                    _ => "-".to_owned(),
+                };
+                let _ = write!(
+                    detail,
+                    "--- Selected Route [{}/{}]{filter_tag} ---\nDestination: {}\nGateway: {}\nInterface: {}\nMetric: {}\nSource Prefix: {}\nAddress Family: {}\nNetwork Namespace: {}",
+                    route_start + 1,
+                    filtered_routes.len(),
+                    dst,
+                    gw,
+                    route.interface(),
+                    metric,
+                    src,
+                    route.family().as_str(),
+                    ns_desc,
+                );
+            } else if let Some(q) = filter_query.filter(|_| !routes.is_empty()) {
+                let _ = write!(
+                    detail,
+                    "--- Selected Route ---\nNo routes match filter \"{q}\" ({} total routes)",
+                    routes.len()
+                );
+            } else if ifaces.is_empty() && sockets.is_empty() {
+                detail.push_str("No network sockets or interfaces collected");
+            } else {
+                detail.push_str("--- Selected Route ---\nNo routes observed");
+            }
+        }
+        NetworkPanel::Sockets => {
+            let sock_start = clamp_scroll(selected_idx, filtered_sockets.len());
+            if let Some(sock) = filtered_sockets.get(sock_start) {
+                let local =
+                    crate::output::format_socket_endpoint(sock.local_address(), sock.local_port());
+                let remote = match (sock.remote_address(), sock.remote_port()) {
+                    (Some(addr), Some(port)) => crate::output::format_socket_endpoint(addr, port),
+                    _ => "*".to_owned(),
+                };
+                let ino = sock.inode().map_or("-".into(), |i| i.to_string());
+                let _ = write!(
+                    detail,
+                    "--- Selected Socket [{}/{}]{filter_tag} ---\nProtocol: {}\nLocal Endpoint: {}\nRemote Endpoint: {}\nState: {}\nInode: {}\nNetwork Namespace: {}",
+                    sock_start + 1,
+                    filtered_sockets.len(),
+                    sock.protocol().as_str(),
+                    local,
+                    remote,
+                    sock.state().as_str(),
+                    ino,
+                    ns_desc
+                );
+            } else if let Some(q) = filter_query.filter(|_| !sockets.is_empty()) {
+                let _ = write!(
+                    detail,
+                    "--- Selected Socket ---\nNo network sockets match filter \"{q}\" ({} total sockets)",
+                    sockets.len()
+                );
+            } else if ifaces.is_empty() && routes.is_empty() {
+                detail.push_str("No network sockets or interfaces collected");
+            } else {
+                detail.push_str("--- Selected Socket ---\nNo network sockets collected");
+            }
+        }
     }
 
     // Section 2: Network Interfaces Throughput & Errors
     if !ifaces.is_empty() {
-        let filtered_ifaces: Vec<&InterfaceRecord> = match filter_query {
-            Some(q) => ifaces
-                .iter()
-                .filter(|iface| filter_matches_interface(iface, Some(snapshot), q))
-                .collect(),
-            None => ifaces.iter().collect(),
-        };
         match filter_query {
             Some(q) => {
                 let _ = write!(
@@ -1683,62 +1807,14 @@ fn format_network_detail(
             }
         } else {
             for iface in filtered_ifaces {
-                let name = iface.name();
-                let (rx_rate, tx_rate) = interface_rates(name, Some(snapshot));
-                let rx_bytes = find_metric(snapshot, &format!("network.{name}.rx.bytes"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let tx_bytes = find_metric(snapshot, &format!("network.{name}.tx.bytes"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let rx_err = find_metric(snapshot, &format!("network.{name}.rx.errors"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let tx_err = find_metric(snapshot, &format!("network.{name}.tx.errors"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let rx_drop = find_metric(snapshot, &format!("network.{name}.rx.drops"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let tx_drop = find_metric(snapshot, &format!("network.{name}.tx.drops"))
-                    .map_or_else(|| "-".to_owned(), value_text);
-                let mtu = iface.mtu().map_or("-".into(), |m| m.to_string());
-                let mac = iface.mac_address().map_or("-".into(), |m| m.to_string());
-                let speed = iface
-                    .speed_mbps()
-                    .map_or("-".into(), |s| format!("{s} Mbps"));
-                let flags = if iface.flags().is_empty() {
-                    "-".to_string()
-                } else {
-                    format!("<{}>", iface.flags().join(","))
-                };
-                let _ = write!(
-                    detail,
-                    "\n\nInterface: {}: state {}\nState: {}\nMTU: {}\nMAC: {}\nSpeed: {}\nFlags: {}\nRX Rate: {} (total: {} B, err: {}, drop: {})\nTX Rate: {} (total: {} B, err: {}, drop: {})",
-                    name,
-                    iface.oper_state().as_str(),
-                    iface.oper_state().as_str(),
-                    mtu,
-                    mac,
-                    speed,
-                    flags,
-                    rx_rate,
-                    rx_bytes,
-                    rx_err,
-                    rx_drop,
-                    tx_rate,
-                    tx_bytes,
-                    tx_err,
-                    tx_drop,
-                );
+                detail.push_str("\n\n");
+                write_interface_summary(&mut detail, iface, snapshot);
             }
         }
     }
 
     // Section 3: Active Routing Table
     if !routes.is_empty() {
-        let filtered_routes: Vec<&RouteRecord> = match filter_query {
-            Some(q) => routes
-                .iter()
-                .filter(|route| filter_matches_route(route, q))
-                .collect(),
-            None => routes.iter().collect(),
-        };
         match filter_query {
             Some(q) => {
                 let _ = write!(
@@ -5795,17 +5871,17 @@ mod tests {
         assert!(filtered_routes.contains("Routes (1) [Filter: \"eth3\" (1/5 matched)] *"));
         assert!(filtered_routes.contains("10.0.3.0/24"));
 
-        // In Tab::Network detail modal (`Socket detail`), `n`/`p` steps Sockets (`scroll`) even when Interfaces/Routes is focused
+        // In Tab::Network detail modal, `n`/`p` steps the active Network panel (`route_scroll` when Routes is focused)
         view.filter.clear();
         view.route_scroll = 2;
         view.scroll = 0;
         view.detail = true;
         view.handle_key(press(KeyCode::Char('n')));
-        assert_eq!(view.scroll, 1);
-        assert_eq!(view.route_scroll, 2);
-        view.handle_key(press(KeyCode::Char('p')));
+        assert_eq!(view.route_scroll, 3);
         assert_eq!(view.scroll, 0);
+        view.handle_key(press(KeyCode::Char('p')));
         assert_eq!(view.route_scroll, 2);
+        assert_eq!(view.scroll, 0);
         view.detail = false;
 
         // Switching tabs resets all table scroll positions cleanly
@@ -5860,5 +5936,159 @@ mod tests {
             true,
         );
         assert_eq!(empty_tight, " Interfaces (0/2) * ");
+    }
+
+    #[test]
+    fn network_detail_modal_tracks_active_panel_and_steps_items() {
+        use lidb_core::network::{
+            InterfaceOperState, InterfaceRecord, NetworkNamespace, NetworkReport, RouteRecord,
+            SocketProtocol, SocketRecord, SocketState, SourceAvailability,
+        };
+        use std::net::{IpAddr, Ipv4Addr};
+
+        let mut net_report = NetworkReport::new(100, 20, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::Available);
+        net_report.set_sockets_status(SourceAvailability::Available);
+        net_report.set_namespace(Some(
+            NetworkNamespace::new("prod-ns", Some(4026539999)).unwrap(),
+        ));
+
+        net_report
+            .push_interface(
+                InterfaceRecord::new("eth0", InterfaceOperState::Up)
+                    .unwrap()
+                    .with_mtu(1500)
+                    .with_speed_mbps(1000),
+            )
+            .unwrap();
+        net_report
+            .push_interface(
+                InterfaceRecord::new("wg0", InterfaceOperState::Unknown)
+                    .unwrap()
+                    .with_mtu(1420)
+                    .with_speed_mbps(10_000)
+                    .with_flags(vec!["POINTOPOINT".into(), "NOARP".into()])
+                    .unwrap(),
+            )
+            .unwrap();
+
+        net_report
+            .push_route(
+                RouteRecord::new(IpAddr::V4(Ipv4Addr::new(10, 8, 0, 0)), 24, "wg0")
+                    .unwrap()
+                    .with_source_prefix(IpAddr::V4(Ipv4Addr::new(10, 8, 0, 2)), 32)
+                    .unwrap()
+                    .with_metric(50),
+            )
+            .unwrap();
+        net_report
+            .push_route(
+                RouteRecord::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, "eth0")
+                    .unwrap()
+                    .with_gateway(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)))
+                    .unwrap()
+                    .with_metric(100),
+            )
+            .unwrap();
+
+        net_report
+            .push_socket(
+                SocketRecord::new(
+                    SocketProtocol::Udp,
+                    IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                    51820,
+                    SocketState::Closed,
+                )
+                .with_inode(7001),
+            )
+            .unwrap();
+
+        let mut snapshot = Snapshot::new(0, 10, SnapshotMode::Fixture);
+        snapshot
+            .push(
+                MetricObservation::new(
+                    "network.wg0.rx.errors",
+                    "proc.net.dev",
+                    Unit::Count,
+                    0,
+                    MetricState::Available(MetricValue::Integer(2)),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+
+        let mut view = View {
+            update: Some(Update {
+                snapshot,
+                network: Some(net_report),
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            }),
+            tab: Tab::Network,
+            network_panel: NetworkPanel::Interfaces,
+            detail: true,
+            fixture: true,
+            ..View::default()
+        };
+
+        let press = |code| event::KeyEvent::from(code);
+
+        // Interface detail selects scrolled interface and steps with n/p
+        view.handle_key(press(KeyCode::Char('n')));
+        assert_eq!(view.iface_scroll, 1);
+        let iface_modal = render(100, 30, &mut view);
+        assert!(iface_modal.contains("Interface detail | Enter returns"));
+        assert!(iface_modal.contains("--- Selected Interface [2/2] ---"));
+        assert!(iface_modal.contains("Interface: wg0: state unknown"));
+        assert!(iface_modal.contains("Speed: 10000 Mbps"));
+        assert!(iface_modal.contains("err: 2"));
+        assert!(iface_modal.contains("prod-ns (inode: 4026539999)"));
+
+        view.handle_key(press(KeyCode::Char('p')));
+        assert_eq!(view.iface_scroll, 0);
+        let iface_first = render(100, 30, &mut view);
+        assert!(iface_first.contains("--- Selected Interface [1/2] ---"));
+        assert!(iface_first.contains("Interface: eth0: state up"));
+
+        // Switching to Routes detail surfaces selected route + source prefix and steps via n/p
+        view.network_panel = NetworkPanel::Routes;
+        let route_modal = render(100, 30, &mut view);
+        assert!(route_modal.contains("Route detail | Enter returns"));
+        assert!(route_modal.contains("--- Selected Route [1/2] ---"));
+        assert!(route_modal.contains("Destination: 10.8.0.0/24"));
+        assert!(route_modal.contains("Gateway: direct / on-link"));
+        assert!(route_modal.contains("Source Prefix: 10.8.0.2/32"));
+
+        view.handle_key(press(KeyCode::Char('n')));
+        assert_eq!(view.route_scroll, 1);
+        let route_second = render(100, 30, &mut view);
+        assert!(route_second.contains("--- Selected Route [2/2] ---"));
+        assert!(route_second.contains("Destination: 0.0.0.0/0"));
+        assert!(route_second.contains("Gateway: 192.168.1.1"));
+        assert!(route_second.contains("Source Prefix: -"));
+
+        // Filtered Route / Interface zero-match and Socket detail fallback remain explicit
+        view.filter = "10.8".to_string();
+        let route_filtered = render(100, 30, &mut view);
+        assert!(route_filtered.contains("Route detail [Filter: \"10.8\"] | Enter returns"));
+        assert!(route_filtered.contains("--- Selected Route [1/1] [Filter: \"10.8\"] ---"));
+
+        view.filter = "no-match".to_string();
+        let route_nomatch = render(100, 30, &mut view);
+        assert!(route_nomatch.contains("No routes match filter \"no-match\" (2 total routes)"));
+
+        view.network_panel = NetworkPanel::Interfaces;
+        let iface_nomatch = render(100, 30, &mut view);
+        assert!(iface_nomatch
+            .contains("No network interfaces match filter \"no-match\" (2 total interfaces)"));
+
+        view.network_panel = NetworkPanel::Sockets;
+        view.filter.clear();
+        let sock_modal = render(100, 30, &mut view);
+        assert!(sock_modal.contains("Socket detail | Enter returns"));
+        assert!(sock_modal.contains("--- Selected Socket [1/1] ---"));
+        assert!(sock_modal.contains("51820"));
     }
 }
