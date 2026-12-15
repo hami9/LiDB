@@ -423,6 +423,22 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Presentation-layer modal refinement preserving existing default `Socket detail` layout when `NetworkPanel::Sockets` is active. `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
 
+## ADR-044 — Publish verified `0.x.y` releases as standard `Latest` GitHub Releases (2026-12-15)
+
+**Status:** implemented in Task AG-28 (maintainer-approved).
+
+**Context:** Prior releases `v0.0.1` through `v0.0.28` shipped verified `x86_64`/`aarch64` binaries, SHA-256 checksums, and build provenance attestations, yet [release.yml](../.github/workflows/release.yml) automatically passed `--prerelease` whenever `LIDB_VERSION` started with `0.`, leaving GitHub's `latestRelease` null and hiding published releases from standard `/releases/latest` links. The maintainer approved promoting existing releases (`v0.0.1`..`v0.0.28`) to full GitHub Releases (`v0.0.28` as `Latest`) and publishing future validated `0.x.y` releases as standard `Latest` releases.
+
+**Decision:**
+1. Promote existing GitHub Releases `v0.0.1` through `v0.0.28` (`--prerelease=false`, with `v0.0.28` flagged `--latest`) without modifying any published Git tag SHA or binary artifact.
+2. Update [release.yml](../.github/workflows/release.yml) to pass `--latest` instead of `--prerelease` for `0.x.y` releases and drop the now-unused `LIDB_VERSION` environment variable in the publish step.
+3. Update [CI_CD.md](CI_CD.md) Guardrail 5 and add a regression check in `tests/ci/test_version.py`.
+
+**Alternatives:** Keeping `--prerelease` on `0.0.x` until `v1.0.0` leaves `latestRelease` unset for users visiting the repository, while jumping immediately to `v1.0.0` would bypass remaining pre-1.0 hardening milestones.
+
+**Migration / limits:** Existing tag immutability, CI gate, cross-architecture binary builds, SHA-256 checks, and attestation gates remain unchanged; `0.0.x` continues to advance in the patch lane.
+
+
 
 
 

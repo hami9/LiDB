@@ -142,7 +142,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LIDB_TAG: ${{ needs.plan.outputs.tag }}
-          LIDB_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
           git fetch --quiet origin main --tags
@@ -155,10 +154,8 @@ jobs:
             exit 0
           fi
           python3 scripts/release/version.py notes --output RELEASE_NOTES.md
-          args=()
-          if [[ "$LIDB_VERSION" == 0.* ]]; then args+=(--prerelease); fi
           gh release create "$LIDB_TAG" dist/*.tar.gz dist/*.sha256 \
             --target "$GITHUB_SHA" \
             --title "LiDashBoard $LIDB_TAG" \
             --notes-file RELEASE_NOTES.md \
-            "${args[@]}"
+            --latest

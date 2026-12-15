@@ -1,6 +1,7 @@
 """Regression tests for release planning; no GitHub token required."""
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +59,14 @@ class VersionTests(unittest.TestCase):
         notes = version.render_notes(["feat: hello", "fix: bug"], plan)
         self.assertIn("Updates and improvements", notes)
         self.assertIn("v0.0.1", notes)
+
+    def test_release_workflow_publishes_latest_release(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        match = re.search(r"gh release create\b[^\n]*(?:\n\s+--[^\n]+)*", workflow)
+        self.assertIsNotNone(match)
+        command = match.group(0)
+        self.assertIn("--latest", command)
+        self.assertNotIn("--prerelease", command)
 
 
 if __name__ == "__main__":
