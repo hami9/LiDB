@@ -408,6 +408,22 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Presentation-layer navigation over existing bounded collections (`MAX_NETWORK_INTERFACES`, `MAX_NETWORK_ROUTES`, `MAX_NETWORK_SOCKETS`). `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
 
+## ADR-043 — Section-aware Network detail modal (`Interface` / `Route` / `Socket`) and active-panel `n`/`p` stepping on Tab 3 (2026-12-15)
+
+**Status:** implemented in Task AG-27.
+
+**Context:** Task AG-26 introduced `s`/`S` section focus switching and independent scrolling (`iface_scroll`, `route_scroll`, `scroll`) across `Interfaces`, `Routes`, and `Sockets` on `Tab 3` (`3: Network`), but pressing `Enter` still opened a hardcoded `Socket detail` modal keyed exclusively to `view.scroll`, and pressing `n`/`p` in detail mode still stepped only `NetworkPanel::Sockets`.
+
+**Decision:**
+1. Add [`NetworkPanel::detail_heading`](../apps/lidash/src/tui.rs) (`Interface detail`, `Route detail`, `Socket detail`) and `View::active_scroll` so `Tab::Network` `Enter` modals reflect the focused section and active scroll offset.
+2. Extend [`format_network_detail`](../apps/lidash/src/tui.rs) with section-aware `network_panel` selection: Section 1 surfaces the focused `Selected Interface [k/N]`, `Selected Route [k/N]` (including `source_prefix` when present, `direct / on-link` gateways, metric, and address family), or `Selected Socket [k/N]`, while reusing `filtered_ifaces`, `filtered_routes`, `filtered_sockets`, and shared helper [`write_interface_summary`](../apps/lidash/src/tui.rs) across Sections 1–3.
+3. Route `n`/`p` in detail mode directly through `View::scroll_by`, stepping `iface_scroll`, `route_scroll`, or `scroll` in sync with the displayed modal section.
+
+**Alternatives:** Keeping `Enter` tied solely to `Sockets` leaves scrolled `Interfaces` and `Routes` entries detached from detail inspection. Splitting `Interfaces` and `Routes` into separate modals that drop subsystem context would remove the unified full-report view operators rely on when scrolling wrapped detail text.
+
+**Migration / limits:** Presentation-layer modal refinement preserving existing default `Socket detail` layout when `NetworkPanel::Sockets` is active. `#![forbid(unsafe_code)]` and read-only guarantees remain unchanged.
+
+
 
 
 
