@@ -1037,29 +1037,24 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                         None => "No eBPF events observed".into(),
                     },
                     |event| {
-                        let transition = match (event.old_state(), event.new_state()) {
-                            (Some(old), Some(new)) => {
-                                format!("{} -> {}", old.as_str(), new.as_str())
-                            }
-                            (None, Some(new)) => format!("-> {}", new.as_str()),
-                            (Some(old), None) => format!("{} ->", old.as_str()),
-                            (None, None) => "-".to_string(),
-                        };
+                        let transition = format_ebpf_transition(event);
+                        let src = crate::output::format_socket_endpoint(
+                            event.local_address(),
+                            event.local_port(),
+                        );
+                        let dst = crate::output::format_socket_endpoint(
+                            event.remote_address(),
+                            event.remote_port(),
+                        );
                         let rtt = event.round_trip_us().map_or("-".to_string(), |us| {
                             format!("{:.1}ms ({us} µs)", us as f64 / 1000.0)
                         });
                         format!(
-                            "Event: {}\nProcess: {} [PID {}]\nAddress Family: {}\nSource Endpoint: {}:{}\nDestination Endpoint: {}:{}\nState Transition: {}\nRound-Trip Latency: {}\nTracepoint: sock:inet_sock_set_state\nTimestamp: {}ns (collector monotonic)",
+                            "Event: {}\nProcess: {} [PID {}]\nAddress Family: {}\nSource Endpoint: {src}\nDestination Endpoint: {dst}\nState Transition: {transition}\nRound-Trip Latency: {rtt}\nTracepoint: sock:inet_sock_set_state\nTimestamp: {}ns (collector monotonic)",
                             event.event_type().as_str(),
                             event.comm(),
                             event.pid(),
                             event.family().as_str(),
-                            event.local_address(),
-                            event.local_port(),
-                            event.remote_address(),
-                            event.remote_port(),
-                            transition,
-                            rtt,
                             event.timestamp_ns()
                         )
                     },
@@ -2991,6 +2986,16 @@ fn draw_network(
     frame.render_widget(sock_table, rows[2]);
 }
 
+/// Formats an eBPF socket state transition (`old -> new`, `-> new`, `old ->`, or `-`).
+fn format_ebpf_transition(event: &EbpfLifecycleEvent) -> String {
+    match (event.old_state(), event.new_state()) {
+        (Some(old), Some(new)) => format!("{} -> {}", old.as_str(), new.as_str()),
+        (None, Some(new)) => format!("-> {}", new.as_str()),
+        (Some(old), None) => format!("{} ->", old.as_str()),
+        (None, None) => "-".to_owned(),
+    }
+}
+
 fn draw_ebpf(
     frame: &mut Frame<'_>,
     ebpf: Option<&EbpfReport>,
@@ -3009,6 +3014,7 @@ fn draw_ebpf(
                  - Linux kernel 4.16+ with BTF (/sys/kernel/btf/vmlinux)\n\
                  - CAP_BPF or CAP_SYS_ADMIN privileges (or unprivileged safe fallback)",
             )
+            .wrap(Wrap { trim: true })
             .block(
                 Block::default()
                     .title(" eBPF Socket Lifecycle Tracing ")
@@ -3023,7 +3029,7 @@ fn draw_ebpf(
         SourceAvailability::Disabled(reason) => {
             let msg = format!("eBPF collection is disabled: {reason}\nPass --ebpf to enable.");
             frame.render_widget(
-                Paragraph::new(msg).block(
+                Paragraph::new(msg).wrap(Wrap { trim: true }).block(
                     Block::default()
                         .title(" eBPF Socket Lifecycle Tracing ")
                         .borders(Borders::ALL),
@@ -3040,7 +3046,7 @@ fn draw_ebpf(
                  Running unprivileged safely falls back without crashing."
             );
             frame.render_widget(
-                Paragraph::new(msg).block(
+                Paragraph::new(msg).wrap(Wrap { trim: true }).block(
                     Block::default()
                         .title(" eBPF Permission Denied ")
                         .borders(Borders::ALL),
@@ -3057,7 +3063,7 @@ fn draw_ebpf(
                  - Kernel BTF (/sys/kernel/btf/vmlinux)"
             );
             frame.render_widget(
-                Paragraph::new(msg).block(
+                Paragraph::new(msg).wrap(Wrap { trim: true }).block(
                     Block::default()
                         .title(" eBPF Unsupported ")
                         .borders(Borders::ALL),
@@ -3117,11 +3123,13 @@ fn draw_ebpf(
 
     if events.is_empty() {
         frame.render_widget(
-            Paragraph::new("No TCP lifecycle events observed yet. Monitoring tracepoint sock:inet_sock_set_state...").block(
-                Block::default()
-                    .title(" eBPF Lifecycle Events (0) ")
-                    .borders(Borders::ALL),
-            ),
+            Paragraph::new("No TCP lifecycle events observed yet. Monitoring tracepoint sock:inet_sock_set_state...")
+                .wrap(Wrap { trim: true })
+                .block(
+                    Block::default()
+                        .title(" eBPF Lifecycle Events (0) ")
+                        .borders(Borders::ALL),
+                ),
             rows[1],
         );
         return;
@@ -3149,6 +3157,71 @@ fn draw_ebpf(
     let data_cap = rows[1].height.saturating_sub(3).max(1) as usize;
     let start = clamp_scroll(scroll, event_count);
     let end = start.saturating_add(data_cap).min(event_count);
+
+    let full_ebpf = rows[1].width >= 110;
+    let medium_ebpf = rows[1].width >= 78;
+    let (headers, widths): (Vec<&str>, Vec<Constraint>) = if full_ebpf {
+        (
+            vec![
+                "Event",
+                "Process",
+                "Family",
+                "Source",
+                "Destination",
+                "Transition",
+                "RTT",
+            ],
+            vec![
+                Constraint::Length(14),
+                Constraint::Length(16),
+                Constraint::Length(6),
+                Constraint::Fill(1),
+                Constraint::Fill(1),
+                Constraint::Length(24),
+                Constraint::Length(8),
+            ],
+        )
+    } else if medium_ebpf {
+        (
+            vec![
+                "Event",
+                "Process",
+                "Source",
+                "Destination",
+                "Transition",
+                "RTT",
+            ],
+            vec![
+                Constraint::Length(14),
+                Constraint::Length(13),
+                Constraint::Fill(1),
+                Constraint::Fill(1),
+                Constraint::Length(23),
+                Constraint::Length(7),
+            ],
+        )
+    } else if rows[1].width >= 52 {
+        (
+            vec!["Event", "Process", "Endpoints", "RTT"],
+            vec![
+                Constraint::Length(14),
+                Constraint::Length(13),
+                Constraint::Fill(1),
+                Constraint::Length(7),
+            ],
+        )
+    } else {
+        (
+            vec!["Event", "Process", "Endpoints", "RTT"],
+            vec![
+                Constraint::Length(9),
+                Constraint::Length(10),
+                Constraint::Fill(1),
+                Constraint::Length(6),
+            ],
+        )
+    };
+
     let table_rows: Vec<Row> = filtered_events
         .iter()
         .skip(start)
@@ -3156,19 +3229,35 @@ fn draw_ebpf(
         .map(|event| {
             let event_type = event.event_type().as_str().to_string();
             let comm_pid = format!("{} [{}]", event.comm(), event.pid());
-            let family = event.family().as_str().to_string();
-            let src = format!("{}:{}", event.local_address(), event.local_port());
-            let dst = format!("{}:{}", event.remote_address(), event.remote_port());
-            let states = match (event.old_state(), event.new_state()) {
-                (Some(old), Some(new)) => format!("{} -> {}", old.as_str(), new.as_str()),
-                (None, Some(new)) => format!("-> {}", new.as_str()),
-                (Some(old), None) => format!("{} ->", old.as_str()),
-                (None, None) => "-".to_string(),
-            };
+            let src =
+                crate::output::format_socket_endpoint(event.local_address(), event.local_port());
+            let dst =
+                crate::output::format_socket_endpoint(event.remote_address(), event.remote_port());
             let rtt = event
                 .round_trip_us()
                 .map_or("-".to_string(), |us| format!("{:.1}ms", us as f64 / 1000.0));
-            Row::new(vec![event_type, comm_pid, family, src, dst, states, rtt])
+            if full_ebpf {
+                Row::new(vec![
+                    event_type,
+                    comm_pid,
+                    event.family().as_str().to_string(),
+                    src,
+                    dst,
+                    format_ebpf_transition(event),
+                    rtt,
+                ])
+            } else if medium_ebpf {
+                Row::new(vec![
+                    event_type,
+                    comm_pid,
+                    src,
+                    dst,
+                    format_ebpf_transition(event),
+                    rtt,
+                ])
+            } else {
+                Row::new(vec![event_type, comm_pid, format!("{src} -> {dst}"), rtt])
+            }
         })
         .collect();
 
@@ -3187,38 +3276,22 @@ fn draw_ebpf(
             ],
             &|| format!(" Events ({event_count}/{total_event_count}) "),
         ),
-        None => format!(
-            " Events {}..{} of {event_count} ",
-            start.saturating_add(1),
-            end
+        None => pick_fitting_title(
+            rows[1].width,
+            &[&|| {
+                format!(
+                    " Events {}..{} of {event_count} ",
+                    start.saturating_add(1),
+                    end
+                )
+            }],
+            &|| format!(" Events ({}/{event_count}) ", end.saturating_sub(start)),
         ),
     };
 
-    let table = Table::new(
-        table_rows,
-        [
-            Constraint::Length(12),
-            Constraint::Length(16),
-            Constraint::Length(6),
-            Constraint::Percentage(22),
-            Constraint::Percentage(22),
-            Constraint::Length(24),
-            Constraint::Length(8),
-        ],
-    )
-    .header(
-        Row::new([
-            "Event",
-            "Process",
-            "Family",
-            "Source",
-            "Destination",
-            "Transition",
-            "RTT",
-        ])
-        .style(Style::default().add_modifier(Modifier::BOLD)),
-    )
-    .block(Block::default().title(title).borders(Borders::ALL));
+    let table = Table::new(table_rows, widths)
+        .header(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)))
+        .block(Block::default().title(title).borders(Borders::ALL));
     frame.render_widget(table, rows[1]);
 }
 
@@ -6286,5 +6359,80 @@ mod tests {
             ring.history.front().unwrap().snapshot.monotonic_ns(),
             1_000_000_000
         );
+    }
+
+    #[test]
+    fn ebpf_tab_renders_ipv6_endpoints_and_responsive_layouts() {
+        use lidb_core::ebpf::{EbpfEventType, EbpfLifecycleEvent};
+        use lidb_core::network::SocketState;
+        use std::net::{IpAddr, Ipv6Addr};
+
+        let mut report = EbpfReport::new(SnapshotMode::Fixture, 500);
+        report.set_status(SourceAvailability::Available);
+
+        let remote_v6: IpAddr = "2001:db8::1".parse().unwrap();
+        let event = EbpfLifecycleEvent::new(
+            EbpfEventType::TcpConnect,
+            123_456_789,
+            9001,
+            "nginx",
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            51234,
+            remote_v6,
+            443,
+        )
+        .unwrap()
+        .with_states(Some(SocketState::SynSent), Some(SocketState::Established))
+        .with_round_trip_us(Some(12400));
+        report.push_event(event);
+
+        let mut view = fixture();
+        view.tab = Tab::Ebpf;
+        view.update.as_mut().unwrap().ebpf = Some(report);
+
+        // Wide layout (>= 110): shows Family and separate bracketed IPv6 Source / Destination columns
+        let wide = render(120, 30, &mut view);
+        assert!(wide.contains("Family"));
+        assert!(wide.contains("[::1]:51234"));
+        assert!(wide.contains("[2001:db8::1]:443"));
+        assert!(wide.contains("syn_sent -> established"));
+        assert!(wide.contains("12.4ms"));
+
+        // Medium layout (78..110): drops Family to keep transition + RTT + source IPv6 legible
+        let medium = render(85, 30, &mut view);
+        assert!(!medium.contains("Family"));
+        assert!(medium.contains("nginx [9001]"));
+        assert!(medium.contains("[::1]:51234"));
+        assert!(medium.contains("syn_sent -> established"));
+        assert!(medium.contains("12.4ms"));
+        assert!(medium.contains("Events 1..1 of 1"));
+
+        // Narrow layout (< 78): combines Source -> Destination into Endpoints column
+        let narrow = render(76, 30, &mut view);
+        assert!(narrow.contains("Endpoints"));
+        assert!(narrow.contains("[::1]:51234 -> [2001:db8::1]:443"));
+
+        // Minimum supported 35-col table keeps endpoint preview visible and height<=10 overview clean
+        let min_table = render(35, 15, &mut view);
+        assert!(min_table.contains("[::1]"));
+        assert!(min_table.contains("12.4ms"));
+        assert!(render(40, 15, &mut view).contains("Endpoints"));
+        let min_overview = render(35, 10, &mut view);
+        assert!(min_overview.contains("eBPF Lifecycle Overview"));
+
+        // Narrow filtered panel falls back cleanly to compact Events (1/1) title
+        view.filter = "[2001:db8::1]:443".to_string();
+        let compact = render(36, 30, &mut view);
+        assert!(compact.contains("Events (1/1)"));
+        view.filter.clear();
+
+        // Detail modal uses bracketed IPv6 endpoints and shared transition formatter
+        view.detail = true;
+        let detail = render(90, 30, &mut view);
+        assert!(detail.contains("eBPF Event detail | Enter returns"));
+        assert!(detail.contains("Source Endpoint: [::1]:51234"));
+        assert!(detail.contains("Destination Endpoint: [2001:db8::1]:443"));
+        assert!(detail.contains("State Transition: syn_sent -> established"));
+        assert!(detail.contains("12.4ms"));
     }
 }

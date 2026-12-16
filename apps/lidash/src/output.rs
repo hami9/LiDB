@@ -596,19 +596,20 @@ pub fn ebpf_text(report: &lidb_core::ebpf::EbpfReport) -> String {
                 (Some(old_st), Some(new_st)) => {
                     format!(" state:{}->{}", old_st.as_str(), new_st.as_str())
                 }
+                (Some(old_st), None) => format!(" state:{}->", old_st.as_str()),
                 (None, Some(new_st)) => format!(" state:{}", new_st.as_str()),
-                _ => String::new(),
+                (None, None) => String::new(),
             };
+            let src = format_socket_endpoint(ev.local_address(), ev.local_port());
+            let dst = format_socket_endpoint(ev.remote_address(), ev.remote_port());
             let _ = writeln!(
                 out,
-                "{:<14} pid:{:<6} comm:{:<12} {}:{} -> {}:{}{}{}",
+                "{:<14} pid:{:<6} comm:{:<12} {} -> {}{}{}",
                 ev.event_type().as_str(),
                 ev.pid(),
                 ev.comm(),
-                ev.local_address(),
-                ev.local_port(),
-                ev.remote_address(),
-                ev.remote_port(),
+                src,
+                dst,
                 state_text,
                 rtt_text
             );
@@ -705,5 +706,34 @@ mod tests {
         assert!(serialized.contains("\"schema_version\":\"0.1\""));
         assert!(serialized.contains("\"export_type\":\"offline_diagnostic_evidence\""));
         assert!(serialized.contains("Zero packet payloads"));
+    }
+
+    #[test]
+    fn ebpf_text_brackets_ipv6_endpoints_cleanly() {
+        use lidb_core::ebpf::{EbpfEventType, EbpfLifecycleEvent, EbpfReport};
+        use lidb_core::network::{SocketState, SourceAvailability};
+        use std::net::{IpAddr, Ipv6Addr};
+
+        let mut report = EbpfReport::new(SnapshotMode::Fixture, 42);
+        report.set_status(SourceAvailability::Available);
+        let ev = EbpfLifecycleEvent::new(
+            EbpfEventType::TcpConnect,
+            42,
+            101,
+            "curl",
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            51234,
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+            443,
+        )
+        .unwrap()
+        .with_states(Some(SocketState::SynSent), Some(SocketState::Established))
+        .with_round_trip_us(Some(900));
+        report.push_event(ev);
+
+        let text = ebpf_text(&report);
+        assert!(text.contains("[::1]:51234 -> [2001:db8::1]:443"));
+        assert!(text.contains("state:syn_sent->established"));
+        assert!(text.contains("rtt:900us"));
     }
 }

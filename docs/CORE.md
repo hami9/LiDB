@@ -70,7 +70,7 @@ Every non-available status carries a validated explanatory string with ASCII con
 
 Optional kernel-level socket lifecycle instrumentation is exposed via `EbpfReport` (schema `0.1`):
 - `EbpfLifecycleEvent`: Typed TCP transition events (`sock:inet_sock_set_state`) capturing timestamp, PID, comm, address family, local/remote endpoints, old/new states, and optional duration/round-trip latency.
-- Capacity bounds: `MAX_EBPF_EVENTS = 2048` entries per report, with overflow tracked in `dropped_events`.
+- Capacity bounds: `MAX_EBPF_EVENTS = 1024` entries per report, with overflow tracked in `dropped_events`.
 - Strict capability & platform checks:
   - Non-Linux systems report `SourceAvailability::unsupported("eBPF instrumentation is only supported on Linux")`.
   - Missing BTF (`/sys/kernel/btf/vmlinux`) reports `SourceAvailability::unsupported("Kernel BTF not available (/sys/kernel/btf/vmlinux missing)")`.

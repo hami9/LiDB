@@ -117,7 +117,7 @@ Use `--output PATH` to write directly to a destination file safely.
 `ebpf` collects optional read-only TCP lifecycle transition events (`sock:inet_sock_set_state`) via in-kernel eBPF instrumentation.
 Its schema `0.1` report records timestamp, PID, command, endpoints, state transitions, and round-trip duration.
 When run in unprivileged environments or non-Linux platforms, it degrades gracefully to typed `SourceAvailability::PermissionDenied` or `SourceAvailability::Unsupported` without error or panic.
-When launched with `lidash tui --ebpf`, Tab `4: eBPF` renders a real-time table of TCP state transitions, process context, socket endpoints, and round-trip times.
+When launched with `lidash tui --ebpf`, Tab `4: eBPF` renders a real-time responsive table (`Family` + separate columns at wide `>= 110` widths, 6 columns with state transitions at `78..110` widths, and combined `Endpoints` at `< 78` widths) displaying RFC-bracketed IPv6 endpoints, state transitions (at `>= 78` widths and in `Enter` detail), round-trip latency, and border-safe `Events` titles.
 
 The TUI maintains an in-memory bounded ring buffer of historical updates (`MAX_VIEW_HISTORY = 120` samples, ~2 minutes of history at 1s intervals).
 Press `[` or `,` to step backward in history (auto-pauses the live stream), `]` or `.` to step forward, and `{` or `}` to jump directly to the oldest or newest retained sample.
