@@ -453,6 +453,21 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Bounded in-memory ring remains `MAX_VIEW_HISTORY = 120`. `#![forbid(unsafe_code)]`, read-only operation, and existing `PAUSED [-offset/total]` indicators remain unchanged.
 
+## ADR-046 — Responsive Tab 4 (`eBPF`) columns, RFC-bracketed IPv6 endpoints, and border-safe panel titles (2026-12-16)
+
+**Status:** implemented in Task AG-30.
+
+**Context:** Prior `ebpf_text`, Tab `4: eBPF` (`draw_ebpf`), and the `Tab::Ebpf` `Enter` detail modal formatted eBPF endpoints as unbracketed `{ip}:{port}`, dropped endpoints below width `120` or state transitions below width `85` across nested render loops, and wrote fixed unfiltered `Events` panel titles without narrow-width fallbacks—even though [`format_socket_endpoint`](../apps/lidash/src/output.rs) and `pick_fitting_title` already handled both consistently for Network diagnostics.
+
+**Decision:**
+1. Reuse [`format_socket_endpoint`](../apps/lidash/src/output.rs) across [`ebpf_text`](../apps/lidash/src/output.rs), [`draw_ebpf`](../apps/lidash/src/tui.rs), and the `Tab::Ebpf` detail modal so IPv6 addresses always render RFC-bracketed (`[::1]:51234`), and factor shared [`format_ebpf_transition`](../apps/lidash/src/tui.rs).
+2. Unify `draw_ebpf` into a single-pass responsive 3-tier `Table` layout (`>= 110` cols: 7 columns with `Family`; `78..110` cols: 6 columns dropping `Family` with fixed/weighted widths preserving transitions and `RTT`; `< 78` cols: 4 columns merging `Source -> Destination` into `Endpoints`).
+3. Wrap unfiltered `Events` titles in `pick_fitting_title` (`" Events (shown/total) "` tight fallback) and add unit tests [`ebpf_text_brackets_ipv6_endpoints_cleanly`](../apps/lidash/src/output.rs) and [`ebpf_tab_renders_ipv6_endpoints_and_responsive_layouts`](../apps/lidash/src/tui.rs).
+
+**Alternatives:** Truncating endpoints or hiding columns below `120` columns leaves operators blind on standard `80`-to-`100`-column SSH terminals; keeping duplicate `Row` branches risks wide/narrow formatting drift.
+
+**Migration / limits:** Bounded in-memory event queue remains `1,024` entries (`MAX_EBPF_EVENTS`); `#![forbid(unsafe_code)]`, read-only collection, and schema `0.1` serialization contracts remain unchanged.
+
 
 
 
