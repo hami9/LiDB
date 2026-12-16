@@ -438,6 +438,22 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Existing tag immutability, CI gate, cross-architecture binary builds, SHA-256 checks, and attestation gates remain unchanged; `0.0.x` continues to advance in the patch lane.
 
+## ADR-045 — History replay quick-jump (`{`/`}`), cursor-pinning, and collector-monotonic time delta (`dt`) (2026-12-16)
+
+**Status:** implemented in Task AG-29.
+
+**Context:** Prior TUI history replay retained up to `MAX_VIEW_HISTORY = 120` snapshots and allowed stepping one sample at a time via `[` / `]`, but offered no single-key jump to the oldest or newest retained sample, risked `history_cursor` drift if `View::push_update` ran while paused, duplicated freshness formatting in `draw()`, and displayed only wall-clock `age` rather than how far before the latest retained sample a replayed snapshot was captured.
+
+**Decision:**
+1. Factor `select_history_offset` on [`View`](../apps/lidash/src/tui.rs), add `jump_history_oldest` (`{`) and `jump_history_newest` (`}`), and advance/clamp `history_cursor` in `View::push_update` when paused so the pinned frame stays accurate across updates.
+2. Add [`history_replay_delta`](../apps/lidash/src/tui.rs) using checked monotonic subtraction (`latest.monotonic_ns().checked_sub(current.monotonic_ns())`) to render `dt -X.Xs` only when inspecting an earlier historical sample (`offset > 0` without clock regression), alongside shared helper [`format_update_freshness`](../apps/lidash/src/tui.rs).
+3. Document `{` / `}` in `HELP_TEXT` and `apps/lidash/README.md`, and add unit tests covering empty history, jump oldest/newest, paused cursor pinning, `Space` resume, and non-monotonic regression safety.
+
+**Alternatives:** Replacing `age` with `dt` would hide wall-clock staleness when sampling stalls; computing `dt` with `saturating_sub` would mask clock regressions as `-0.0s`.
+
+**Migration / limits:** Bounded in-memory ring remains `MAX_VIEW_HISTORY = 120`. `#![forbid(unsafe_code)]`, read-only operation, and existing `PAUSED [-offset/total]` indicators remain unchanged.
+
+
 
 
 
