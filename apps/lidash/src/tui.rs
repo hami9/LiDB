@@ -467,6 +467,7 @@ impl View {
 
     /// Pushes a new update into bounded history and updates current view if live.
     pub fn push_update(&mut self, update: Update) {
+        let had_history = !self.history.is_empty();
         if self.history.len() >= MAX_VIEW_HISTORY {
             self.history.pop_front();
         }
@@ -474,6 +475,28 @@ impl View {
         if !self.paused {
             self.update = Some(update);
             self.history_cursor = None;
+        } else if let Some(cursor) = self.history_cursor {
+            let max_offset = self.history.len().saturating_sub(1);
+            let next_cursor = cursor.saturating_add(1);
+            if next_cursor > max_offset {
+                self.select_history_offset(max_offset);
+            } else {
+                self.history_cursor = Some(next_cursor);
+            }
+        } else if had_history && self.update.is_some() {
+            let max_offset = self.history.len().saturating_sub(1);
+            self.select_history_offset(1.min(max_offset));
+        }
+    }
+
+    /// Selects a historical snapshot at `offset` steps before the latest retained sample.
+    fn select_history_offset(&mut self, offset: usize) {
+        let max_offset = self.history.len().saturating_sub(1);
+        let bounded = offset.min(max_offset);
+        self.history_cursor = Some(bounded);
+        let idx = self.history.len().saturating_sub(1).saturating_sub(bounded);
+        if let Some(sample) = self.history.get(idx) {
+            self.update = Some(sample.clone());
         }
     }
 
@@ -483,20 +506,11 @@ impl View {
             return;
         }
         self.paused = true;
-        let max_offset = self.history.len().saturating_sub(1);
         let next_offset = match self.history_cursor {
-            None => 1.min(max_offset),
-            Some(curr) => curr.saturating_add(1).min(max_offset),
+            None => 1,
+            Some(curr) => curr.saturating_add(1),
         };
-        self.history_cursor = Some(next_offset);
-        let idx = self
-            .history
-            .len()
-            .saturating_sub(1)
-            .saturating_sub(next_offset);
-        if let Some(sample) = self.history.get(idx) {
-            self.update = Some(sample.clone());
-        }
+        self.select_history_offset(next_offset);
     }
 
     /// Steps forward one historical update towards latest.
@@ -505,17 +519,26 @@ impl View {
             return;
         }
         if let Some(curr) = self.history_cursor {
-            let next_offset = curr.saturating_sub(1);
-            self.history_cursor = Some(next_offset);
-            let idx = self
-                .history
-                .len()
-                .saturating_sub(1)
-                .saturating_sub(next_offset);
-            if let Some(sample) = self.history.get(idx) {
-                self.update = Some(sample.clone());
-            }
+            self.select_history_offset(curr.saturating_sub(1));
         }
+    }
+
+    /// Jumps to the oldest retained sample in history, pausing live stream.
+    pub fn jump_history_oldest(&mut self) {
+        if self.history.is_empty() {
+            return;
+        }
+        self.paused = true;
+        self.select_history_offset(self.history.len().saturating_sub(1));
+    }
+
+    /// Jumps to the newest retained sample in history while keeping replay paused.
+    pub fn jump_history_newest(&mut self) {
+        if self.history.is_empty() {
+            return;
+        }
+        self.paused = true;
+        self.select_history_offset(0);
     }
 
     /// Counts matching items for the active tab and Network subpanel without allocating a filtered vector.
@@ -665,6 +688,12 @@ impl View {
             KeyCode::Char(']') | KeyCode::Char('.') => {
                 self.step_history_forward();
             }
+            KeyCode::Char('{') => {
+                self.jump_history_oldest();
+            }
+            KeyCode::Char('}') => {
+                self.jump_history_newest();
+            }
             KeyCode::Char('?') | KeyCode::Char('h') => {
                 self.help = !self.help;
                 self.text_scroll = 0;
@@ -793,6 +822,29 @@ fn draw_text(frame: &mut Frame<'_>, text: &str, title: &str, scroll: &mut u16, a
     );
 }
 
+/// Formats age, collection duration, dropped metrics, and skipped updates for an update sample.
+fn format_update_freshness(update: &Update) -> String {
+    format!(
+        "age {:.1}s | read {:.1}ms | dropped {} | skipped {}",
+        update.collected_at.elapsed().as_secs_f64(),
+        update.snapshot.collection_duration_ns() as f64 / 1_000_000.0,
+        update.snapshot.dropped_metrics(),
+        update.skipped_updates
+    )
+}
+
+/// Formats collector-monotonic time offset (`"-X.Xs"`) between the replayed sample and latest sample.
+fn history_replay_delta(view: &View) -> Option<String> {
+    view.history_cursor.filter(|&offset| offset > 0)?;
+    let latest = view.history.back()?;
+    let current = view.update.as_ref()?;
+    let delta_ns = latest
+        .snapshot
+        .monotonic_ns()
+        .checked_sub(current.snapshot.monotonic_ns())?;
+    Some(format!("-{:.1}s", delta_ns as f64 / 1_000_000_000.0))
+}
+
 /// Renders the complete terminal dashboard into the given frame.
 pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
     let area = frame.area();
@@ -815,37 +867,17 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
     ])
     .split(area);
     view.text_page_size = layout[1].height.saturating_sub(2).max(1);
-    let (state, freshness) = if let Some(offset) = view.history_cursor {
-        let total = view.history.len();
-        let state_str = format!("PAUSED [-{offset}/{total}]");
-        let freshness_str = view.update.as_ref().map_or_else(
-            || "history empty".into(),
-            |update| {
-                format!(
-                    "age {:.1}s | read {:.1}ms | dropped {} | skipped {}",
-                    update.collected_at.elapsed().as_secs_f64(),
-                    update.snapshot.collection_duration_ns() as f64 / 1_000_000.0,
-                    update.snapshot.dropped_metrics(),
-                    update.skipped_updates
-                )
-            },
-        );
-        (state_str, freshness_str)
-    } else {
-        let state_str = if view.paused { "PAUSED" } else { "running" }.to_string();
-        let freshness_str = view.update.as_ref().map_or_else(
-            || "awaiting first sample".into(),
-            |update| {
-                format!(
-                    "age {:.1}s | read {:.1}ms | dropped {} | skipped {}",
-                    update.collected_at.elapsed().as_secs_f64(),
-                    update.snapshot.collection_duration_ns() as f64 / 1_000_000.0,
-                    update.snapshot.dropped_metrics(),
-                    update.skipped_updates
-                )
-            },
-        );
-        (state_str, freshness_str)
+    let state = match view.history_cursor {
+        Some(offset) => format!("PAUSED [-{offset}/{}]", view.history.len()),
+        None if view.paused => "PAUSED".to_owned(),
+        None => "running".to_owned(),
+    };
+    let delta = history_replay_delta(view);
+    let freshness = match (delta, view.update.as_ref()) {
+        (Some(dt), Some(update)) => format!("dt {dt} | {}", format_update_freshness(update)),
+        (None, Some(update)) => format_update_freshness(update),
+        (_, None) if view.history_cursor.is_some() => "history empty".to_owned(),
+        (_, None) => "awaiting first sample".to_owned(),
     };
     let filter_label = view.filter_display();
     let header_title = match filter_label {
@@ -926,7 +958,7 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     }
     if view.help {
-        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\ns, S: cycle active Network section (Interfaces / Routes / Sockets) for scrolling and Enter detail inspection on Tab 3\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ]: step backward/forward in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
+        const HELP_TEXT: &str = "q, Esc, Ctrl-C: quit\nTab, 1, 2, 3, 4, Left/Right: switch between 1:Metrics, 2:CPU/Mem, 3:Network, and 4:eBPF tabs\ns, S: cycle active Network section (Interfaces / Routes / Sockets) for scrolling and Enter detail inspection on Tab 3\n/: interactive substring search filter across Metrics, Disk I/O, Network (interfaces/routes/sockets), and eBPF events\nc: clear active search filter (or Esc when not in search input mode)\nSpace: pause displayed snapshot (sampling continues)\n[, ], {, }: step backward/forward or jump to oldest/newest sample in history (auto-pauses; Space resumes live)\n?, h: toggle help\nEnter: toggle full details for active item (or confirm search query in filter mode)\nUp/Down, j/k: scroll items (scroll text in help/details)\nn, p: next/previous item (works in table and detail views)\nPageUp/PageDown: scroll ten items or one page of text\nHome/End: first/last item or start/end of text\n\nSearch queries match case-insensitively across metric names, sources, units, block devices, interfaces, routes, endpoints, family, and states.\nAge is time since collection; paused values grow older.\nUnavailable states retain their reason; no missing value becomes zero.\nSkipped counts snapshots replaced before the UI consumed them.\nDropped counts metrics omitted by the collector.\nRates require two valid counter samples.\nAll timestamps use this collector's monotonic clock.\nFixture readings are test input, not live host measurements.";
         let help_body = if area.width >= 96 {
             format!("{}\n\n{}", crate::config::ASCII_LOGO, HELP_TEXT)
         } else {
@@ -6090,5 +6122,169 @@ mod tests {
         assert!(sock_modal.contains("Socket detail | Enter returns"));
         assert!(sock_modal.contains("--- Selected Socket [1/1] ---"));
         assert!(sock_modal.contains("51820"));
+    }
+
+    #[test]
+    fn history_replay_quick_jump_cursor_pin_and_delta_behave_cleanly() {
+        let mut view = View {
+            fixture: true,
+            ..View::default()
+        };
+        let press = |code| event::KeyEvent::from(code);
+
+        // Empty history: jump/step keybindings are safe no-ops and do not set paused
+        assert!(!view.handle_key(press(KeyCode::Char('{'))));
+        assert!(!view.handle_key(press(KeyCode::Char('}'))));
+        assert!(!view.paused);
+        assert_eq!(view.history_cursor, None);
+        assert_eq!(history_replay_delta(&view), None);
+
+        // Push 10 samples at 1-second monotonic spacing (0s..9s)
+        for i in 0u64..10 {
+            view.push_update(Update {
+                snapshot: Snapshot::new(i * 1_000_000_000, 5, SnapshotMode::Fixture),
+                network: None,
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            });
+        }
+        assert_eq!(view.history.len(), 10);
+
+        // `{` jumps directly to oldest retained sample (index 0, -9.0s from latest)
+        view.handle_key(press(KeyCode::Char('{')));
+        assert!(view.paused);
+        assert_eq!(view.history_cursor, Some(9));
+        assert_eq!(view.update.as_ref().unwrap().snapshot.monotonic_ns(), 0);
+        assert_eq!(history_replay_delta(&view).as_deref(), Some("-9.0s"));
+
+        let oldest_out = render(140, 30, &mut view);
+        assert!(oldest_out.contains("PAUSED [-9/10]"));
+        assert!(oldest_out.contains("dt -9.0s"));
+
+        // Paused push_update shifts cursor along so viewed sample remains accurate
+        view.push_update(Update {
+            snapshot: Snapshot::new(10_000_000_000, 5, SnapshotMode::Fixture),
+            network: None,
+            ebpf: None,
+            collected_at: Instant::now(),
+            skipped_updates: 0,
+        });
+        assert_eq!(view.history_cursor, Some(10));
+        assert_eq!(view.update.as_ref().unwrap().snapshot.monotonic_ns(), 0);
+        assert_eq!(history_replay_delta(&view).as_deref(), Some("-10.0s"));
+
+        // `}` jumps to newest retained sample while keeping replay paused (no dt suffix at offset 0)
+        view.handle_key(press(KeyCode::Char('}')));
+        assert!(view.paused);
+        assert_eq!(view.history_cursor, Some(0));
+        assert_eq!(
+            view.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            10_000_000_000
+        );
+        assert_eq!(history_replay_delta(&view), None);
+        let newest_paused_out = render(140, 30, &mut view);
+        assert!(newest_paused_out.contains("PAUSED [-0/11]"));
+        assert!(!newest_paused_out.contains("dt -"));
+
+        // `Space` resumes live mode and clears history_cursor
+        view.handle_key(press(KeyCode::Char(' ')));
+        assert!(!view.paused);
+        assert_eq!(view.history_cursor, None);
+
+        // Non-monotonic snapshot regression returns None from history_replay_delta instead of underflow
+        view.paused = true;
+        view.history_cursor = Some(1);
+        view.update = Some(Update {
+            snapshot: Snapshot::new(99_000_000_000, 5, SnapshotMode::Fixture),
+            network: None,
+            ebpf: None,
+            collected_at: Instant::now(),
+            skipped_updates: 0,
+        });
+        assert_eq!(history_replay_delta(&view), None);
+
+        // Single-sample history (`len == 1`) clamps `{`, `}`, `[`, `]` safely at offset 0
+        let mut single = View {
+            fixture: true,
+            ..View::default()
+        };
+        single.push_update(Update {
+            snapshot: Snapshot::new(1_000_000_000, 5, SnapshotMode::Fixture),
+            network: None,
+            ebpf: None,
+            collected_at: Instant::now(),
+            skipped_updates: 0,
+        });
+        single.handle_key(press(KeyCode::Char('{')));
+        assert_eq!(single.history_cursor, Some(0));
+        single.handle_key(press(KeyCode::Char('[')));
+        assert_eq!(single.history_cursor, Some(0));
+        single.handle_key(press(KeyCode::Char(']')));
+        assert_eq!(single.history_cursor, Some(0));
+        single.handle_key(press(KeyCode::Char('}')));
+        assert_eq!(single.history_cursor, Some(0));
+
+        // Space pause (`history_cursor == None`) pins to offset 1 if push_update arrives while paused
+        single.handle_key(press(KeyCode::Char(' '))); // resume live
+        single.handle_key(press(KeyCode::Char(' '))); // pause at 1s sample with cursor = None
+        assert!(single.paused);
+        assert_eq!(single.history_cursor, None);
+        single.push_update(Update {
+            snapshot: Snapshot::new(2_000_000_000, 5, SnapshotMode::Fixture),
+            network: None,
+            ebpf: None,
+            collected_at: Instant::now(),
+            skipped_updates: 0,
+        });
+        assert_eq!(single.history_cursor, Some(1));
+        assert_eq!(
+            single.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            1_000_000_000
+        );
+        single.handle_key(press(KeyCode::Char(']')));
+        assert_eq!(single.history_cursor, Some(0));
+        assert_eq!(
+            single.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            2_000_000_000
+        );
+
+        // Ring eviction at MAX_VIEW_HISTORY keeps oldest paused view synchronized with history.front()
+        let mut ring = View {
+            fixture: true,
+            ..View::default()
+        };
+        for i in 0u64..(MAX_VIEW_HISTORY as u64) {
+            ring.push_update(Update {
+                snapshot: Snapshot::new(i * 1_000_000_000, 5, SnapshotMode::Fixture),
+                network: None,
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            });
+        }
+        ring.handle_key(press(KeyCode::Char('{')));
+        assert_eq!(ring.history_cursor, Some(MAX_VIEW_HISTORY - 1));
+        assert_eq!(ring.update.as_ref().unwrap().snapshot.monotonic_ns(), 0);
+        ring.push_update(Update {
+            snapshot: Snapshot::new(
+                (MAX_VIEW_HISTORY as u64) * 1_000_000_000,
+                5,
+                SnapshotMode::Fixture,
+            ),
+            network: None,
+            ebpf: None,
+            collected_at: Instant::now(),
+            skipped_updates: 0,
+        });
+        assert_eq!(ring.history_cursor, Some(MAX_VIEW_HISTORY - 1));
+        assert_eq!(
+            ring.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            1_000_000_000
+        );
+        assert_eq!(
+            ring.history.front().unwrap().snapshot.monotonic_ns(),
+            1_000_000_000
+        );
     }
 }

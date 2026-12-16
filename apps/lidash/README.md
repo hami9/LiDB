@@ -43,7 +43,7 @@ windows. Press `q`, `Esc`, or `Ctrl-C` to quit; `Tab`, `1`, `2`, `3`, `4`, or `L
 between the full metric list (`1: Metrics`), the CPU, Memory & Disk I/O overview tab (`2: CPU/Mem`, with live `/proc/diskstats` device read/write throughput and cumulative totals),
 the Network overview tab (`3: Network`, with live per-interface RX/TX transfer rates, link speed, error/drop counters, routes, and socket connections; press `s`/`S` to switch the active panel between Interfaces, Routes, and Sockets for independent scrolling and section-aware `Enter` detail inspection), and the in-kernel eBPF socket lifecycle tab (`4: eBPF`);
 `/` activates interactive substring search filtering across Metrics, Disk I/O, Network (interfaces, routes, and sockets), and eBPF events with live updates; `c` (or `Esc` outside input mode) clears the active filter;
-`Space` pauses displayed readings; `?` or `h` toggles help; Enter toggles full details of the
+`Space` pauses displayed readings, `[`/`]` (or `,`/`.`) step backward/forward in bounded history, `{`/`}` jump to the oldest/newest retained sample (`dt -X.Xs` shows monotonic offset from latest), and `?` or `h` toggles help; Enter toggles full details of the
 selected view on the Metrics, CPU/Mem, Network, or eBPF tabs (or confirms search query during filter input). `Up`/`Down` or `j`/`k` scroll table entries or scroll wrapped text while help/details are open; `n`/`p` step to the next/previous item; PageUp/PageDown scroll ten entries or one page of text;
 and Home/End jump to the first/last entry or start/end of text. Windows below 35x10 show a resize prompt.
 Sampling continues while paused; resume immediately displays the latest retained
@@ -120,8 +120,8 @@ When run in unprivileged environments or non-Linux platforms, it degrades gracef
 When launched with `lidash tui --ebpf`, Tab `4: eBPF` renders a real-time table of TCP state transitions, process context, socket endpoints, and round-trip times.
 
 The TUI maintains an in-memory bounded ring buffer of historical updates (`MAX_VIEW_HISTORY = 120` samples, ~2 minutes of history at 1s intervals).
-Press `[` or `,` to step backward in history (auto-pauses the live stream) and `]` or `.` to step forward.
-While navigating history, the header bar indicates historical position (`PAUSED [-N/total]`) and true sample age; press `Space` to resume live streaming and snap back to the latest sample.
+Press `[` or `,` to step backward in history (auto-pauses the live stream), `]` or `.` to step forward, and `{` or `}` to jump directly to the oldest or newest retained sample.
+While navigating history, the header bar indicates historical position (`PAUSED [-N/total]`), collector-monotonic offset (`dt -X.Xs`) when viewing earlier samples, and true sample age; press `Space` to resume live streaming and snap back to the latest sample.
 
 ```bash
 cargo test -p lidash
