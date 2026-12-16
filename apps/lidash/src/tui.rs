@@ -69,6 +69,26 @@ impl Tab {
             Self::Ebpf => Self::Network,
         }
     }
+
+    /// Full label used in wide header tab bar.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Metrics => "1: Metrics",
+            Self::CpuMemory => "2: CPU/Mem",
+            Self::Network => "3: Network",
+            Self::Ebpf => "4: eBPF",
+        }
+    }
+
+    /// Compact active-tab badge rendered when the header width omits the full tab strip.
+    pub fn compact_badge(self) -> &'static str {
+        match self {
+            Self::Metrics => "[1/4 Metrics]",
+            Self::CpuMemory => "[2/4 CPU/Mem]",
+            Self::Network => "[3/4 Network]",
+            Self::Ebpf => "[4/4 eBPF]",
+        }
+    }
 }
 
 /// Focusable collection subpanels on the Network overview tab (`s`/`S` cycles focus).
@@ -881,8 +901,19 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
     };
     let filter_label = view.filter_display();
     let header_title = match filter_label {
-        Some(q) => format!(" LiDB {mode} | filter: \"{q}\" | read-only host metrics "),
-        None => format!(" LiDB {mode} | read-only host metrics "),
+        Some(q) => pick_fitting_title(
+            layout[0].width,
+            &[
+                &|| format!(" LiDB {mode} | filter: \"{q}\" | read-only host metrics "),
+                &|| format!(" LiDB {mode} | filter: \"{q}\" "),
+            ],
+            &|| format!(" LiDB {mode} [filter] "),
+        ),
+        None => pick_fitting_title(
+            layout[0].width,
+            &[&|| format!(" LiDB {mode} | read-only host metrics ")],
+            &|| format!(" LiDB {mode} "),
+        ),
     };
     let header_block = Block::default().title(header_title).borders(Borders::ALL);
     let inner_header = header_block.inner(layout[0]);
@@ -895,15 +926,35 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
             Paragraph::new(format!("{state} | {freshness}")),
             header_layout[0],
         );
-        let tabs = Tabs::new(vec!["1: Metrics", "2: CPU/Mem", "3: Network", "4: eBPF"])
+        let tabs = Tabs::new(Tab::ALL.iter().map(|tab| tab.label()).collect::<Vec<_>>())
             .select(view.tab as usize)
             .highlight_style(Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED));
         frame.render_widget(tabs, header_layout[1]);
     } else {
-        frame.render_widget(
-            Paragraph::new(format!("{state} | {freshness}")),
-            inner_header,
-        );
+        let badge = view.tab.compact_badge();
+        if inner_header.width >= 52 {
+            let badge_width = u16::try_from(badge.chars().count()).unwrap_or(u16::MAX);
+            let header_layout = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(1),
+                Constraint::Length(badge_width),
+            ])
+            .split(inner_header);
+            frame.render_widget(
+                Paragraph::new(format!("{state} | {freshness}")),
+                header_layout[0],
+            );
+            frame.render_widget(
+                Paragraph::new(badge)
+                    .style(Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)),
+                header_layout[2],
+            );
+        } else {
+            frame.render_widget(
+                Paragraph::new(format!("{badge} {state} | {freshness}")),
+                inner_header,
+            );
+        }
     }
     if view.filtering {
         let prompt = format!(
@@ -949,11 +1000,11 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
             }
         } else if view.tab == Tab::Network {
             format!(
-                "q quit | / search | s focus ({}) | Tab / 1-4 tab | Space pause | [ / ] history | ? help | Up/Down scroll",
+                "q quit | / search | s focus ({}) | Tab / 1-4 tab | Space pause | [ ] {{ }} history | ? help | Up/Down scroll",
                 view.network_panel.label()
             )
         } else {
-            "q quit | / search | Tab / 1-4 tab | Space pause | [ / ] history | ? help | Enter detail | Up/Down scroll".to_owned()
+            "q quit | / search | Tab / 1-4 tab | Space pause | [ ] { } history | ? help | Enter detail | Up/Down scroll".to_owned()
         };
         frame.render_widget(Paragraph::new(shortcuts), layout[2]);
     }
@@ -1157,16 +1208,26 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                 ],
                 &|| format!(" Metrics ({matched_metrics}/{total_metrics}) "),
             ),
-            None => format!(
-                " Metrics {}..{} of {} | {mono}ns ",
-                if total_metrics == 0 {
+            None => {
+                let shown_start = if total_metrics == 0 {
                     0
                 } else {
                     start.saturating_add(1)
-                },
-                metrics_end,
-                total_metrics,
-            ),
+                };
+                let visible = metrics_end.saturating_sub(start);
+                pick_fitting_title(
+                    layout[1].width,
+                    &[
+                        &|| {
+                            format!(
+                                " Metrics {shown_start}..{metrics_end} of {total_metrics} | {mono}ns "
+                            )
+                        },
+                        &|| format!(" Metrics {shown_start}..{metrics_end} of {total_metrics} "),
+                    ],
+                    &|| format!(" Metrics ({visible}/{total_metrics}) "),
+                )
+            }
         };
         let table = Table::new(
             rows,
@@ -1215,7 +1276,13 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
                 ],
                 &|| format!(" Metrics ({matched_metrics}/{total_metrics}) "),
             ),
-            None => format!(" Metrics | {mono}ns "),
+            None => pick_fitting_title(
+                layout[1].width,
+                &[&|| format!(" Metrics | {mono}ns "), &|| {
+                    format!(" Metrics ({total_metrics}) ")
+                }],
+                &|| " Metrics ".to_owned(),
+            ),
         };
         frame.render_widget(
             Paragraph::new(lines)
@@ -6434,5 +6501,54 @@ mod tests {
         assert!(detail.contains("Destination Endpoint: [2001:db8::1]:443"));
         assert!(detail.contains("State Transition: syn_sent -> established"));
         assert!(detail.contains("12.4ms"));
+    }
+
+    #[test]
+    fn header_tabs_and_metrics_titles_adapt_to_narrow_widths() {
+        let mut view = fixture();
+
+        // Wide layout (>= 80 / inner 78) shows full tab bar, read-only banner, and history shortcut hint
+        let wide = render(80, 30, &mut view);
+        assert!(wide.contains("1: Metrics"));
+        assert!(!wide.contains("[1/4 Metrics]"));
+        assert!(wide.contains("read-only host metrics"));
+        assert!(wide.contains("[ ] { } history"));
+
+        // Narrow/medium header (< 78 inner width) retains active tab badge across boundaries
+        view.tab = Tab::Network;
+        let medium = render(79, 30, &mut view);
+        assert!(medium.contains("[3/4 Network]"));
+        assert!(!medium.contains("1: Metrics"));
+        assert!(render(96, 30, &mut view).contains("[ ] { } history"));
+
+        view.tab = Tab::CpuMemory;
+        let split_boundary = render(54, 30, &mut view);
+        assert!(split_boundary.contains("[2/4 CPU/Mem]"));
+
+        let inline_boundary = render(53, 30, &mut view);
+        assert!(inline_boundary.contains("[2/4 CPU/Mem]"));
+
+        view.tab = Tab::Ebpf;
+        let narrow = render(42, 30, &mut view);
+        assert!(narrow.contains("[4/4 eBPF]"));
+        assert!(narrow.contains("fixture"));
+
+        // Long active filter query falls back cleanly in header title without border overflow
+        view.tab = Tab::Metrics;
+        view.filter = "memory.available_very_long_filter_query".to_string();
+        let filtered_narrow = render(36, 30, &mut view);
+        assert!(filtered_narrow.contains("[1/4 Metrics]"));
+        assert!(filtered_narrow.contains("LiDB fixture [filter]"));
+        assert!(!filtered_narrow.contains("read-only host metrics"));
+        view.filter.clear();
+
+        // Unfiltered Metrics title drops long monotonic timestamp at 35 cols instead of clipping
+        let long_mono_snap = Snapshot::new(10_000_000_000_000_000_000, 100, SnapshotMode::Fixture);
+        view.update.as_mut().unwrap().snapshot = long_mono_snap;
+        let min_metrics = render(35, 30, &mut view);
+        assert!(min_metrics.contains("LiDB fixture"));
+        assert!(!min_metrics.contains("read-only host metrics"));
+        assert!(min_metrics.contains("Metrics (0)"));
+        assert!(!min_metrics.contains("10000000000000000000ns"));
     }
 }

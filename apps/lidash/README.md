@@ -38,8 +38,7 @@ and reasons; missing data never becomes zero. Integer counters retain precision
 in JSON. Source timestamps use one collector-local monotonic clock and cannot be
 compared between different runs or hosts.
 
-The TUI is monochrome by default, accepts `--no-color`, and adapts to narrow
-windows. Press `q`, `Esc`, or `Ctrl-C` to quit; `Tab`, `1`, `2`, `3`, `4`, or `Left`/`Right` switches
+The TUI is monochrome by default, accepts `--no-color`, and adapts cleanly down to 35x10 windows (showing `[1/4..4/4]` compact active-tab badges when the top tab strip hides below 78 inner columns and border-safe `LiDB` / `Metrics` panel titles). Press `q`, `Esc`, or `Ctrl-C` to quit; `Tab`, `1`, `2`, `3`, `4`, or `Left`/`Right` switches
 between the full metric list (`1: Metrics`), the CPU, Memory & Disk I/O overview tab (`2: CPU/Mem`, with live `/proc/diskstats` device read/write throughput and cumulative totals),
 the Network overview tab (`3: Network`, with live per-interface RX/TX transfer rates, link speed, error/drop counters, routes, and socket connections; press `s`/`S` to switch the active panel between Interfaces, Routes, and Sockets for independent scrolling and section-aware `Enter` detail inspection), and the in-kernel eBPF socket lifecycle tab (`4: eBPF`);
 `/` activates interactive substring search filtering across Metrics, Disk I/O, Network (interfaces, routes, and sockets), and eBPF events with live updates; `c` (or `Esc` outside input mode) clears the active filter;
