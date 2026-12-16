@@ -468,10 +468,17 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** Bounded in-memory event queue remains `1,024` entries (`MAX_EBPF_EVENTS`); `#![forbid(unsafe_code)]`, read-only collection, and schema `0.1` serialization contracts remain unchanged.
 
+## ADR-047 — Responsive narrow-header tab badges and border-safe `LiDB` / `Metrics` panel titles (2026-12-16)
 
+**Status:** implemented in Task AG-31.
 
+**Context:** On terminals narrower than `78` inner header columns, [`draw`](../apps/lidash/src/tui.rs) dropped the `Tabs` bar completely without showing which tab was active, omitted `{ / }` from the footer shortcut hint, and formatted unfiltered top header (`LiDB <mode> | read-only host metrics`) and `Tab 1` (`Metrics`) block titles with raw strings that clipped right borders when filters or long monotonic timestamps appeared on compact panes.
 
+**Decision:**
+1. Add [`Tab::label`](../apps/lidash/src/tui.rs) and [`Tab::compact_badge`](../apps/lidash/src/tui.rs) (`[1/4 Metrics]` through `[4/4 eBPF]`) so narrow headers (`inner_header.width < 78`) retain active-tab visibility via a right-aligned bold reversed badge (`>= 52` cols) or inline prefix (`< 52` cols).
+2. Wrap the top header title and both unfiltered `Tab::Metrics` table and stacked titles in [`pick_fitting_title`](../apps/lidash/src/tui.rs) with progressively shorter fallbacks, and update the footer history hint to `[ ] { } history`.
+3. Add [`header_tabs_and_metrics_titles_adapt_to_narrow_widths`](../apps/lidash/src/tui.rs) covering `80`-col, `79`-col, `54`/`53`-col boundary, `42`-col, filtered `36`-col, and unfiltered long-timestamp `35`-col rendering.
 
+**Alternatives:** Hiding tab state entirely below `80` columns forces blind tab-cycling on compact SSH/tmux panes; wrapping block titles via CSS/layout isn't native to bordered Ratatui `Block` headers.
 
-
-
+**Migration / limits:** Minimum supported TUI dimensions remain `35x10`; `#![forbid(unsafe_code)]`, read-only operation, and existing `pick_fitting_title` rules remain unchanged.
