@@ -2320,16 +2320,25 @@ fn draw_cpu_mem(
         None => (0, "CPU Busy: not probed".to_owned()),
     };
 
+    let cpu_title = pick_fitting_title(
+        area.width,
+        &[
+            &|| " Overall CPU Utilization (/proc/stat) ".to_owned(),
+            &|| " CPU Utilization ".to_owned(),
+        ],
+        &|| " CPU ".to_owned(),
+    );
     let cpu_gauge = Gauge::default()
-        .block(
-            Block::default()
-                .title(" Overall CPU Utilization (/proc/stat) ")
-                .borders(Borders::ALL),
-        )
+        .block(Block::default().title(cpu_title).borders(Borders::ALL))
         .gauge_style(Style::default().add_modifier(Modifier::REVERSED))
         .percent(cpu_pct)
         .label(cpu_label);
 
+    let mem_panel_width = if area.width >= 70 && area.height > 7 {
+        area.width / 2
+    } else {
+        area.width
+    };
     let mem_total = find_metric(snapshot, "memory.total.bytes");
     let mem_used = find_metric(snapshot, "memory.used.bytes");
     let mem_avail = find_metric(snapshot, "memory.available.bytes");
@@ -2343,21 +2352,36 @@ fn draw_cpu_mem(
             let used = used_val.as_f64();
             let total_gib = total / 1_073_741_824.0;
             let used_gib = used / 1_073_741_824.0;
-            let avail_str = match mem_avail.map(MetricObservation::state) {
-                Some(MetricState::Available(avail_val)) => {
-                    format!("{:.2} GiB avail", avail_val.as_f64() / 1_073_741_824.0)
-                }
-                _ => "avail n/a".to_owned(),
-            };
             let pct = if total > 0.0 {
                 ((used / total) * 100.0).clamp(0.0, 100.0) as u16
             } else {
                 0
             };
-            (
-                pct,
-                format!("{used_gib:.2} GiB / {total_gib:.2} GiB ({pct}%, {avail_str})"),
-            )
+            let label = pick_fitting_title(
+                mem_panel_width,
+                &[
+                    &|| {
+                        let avail_str = match mem_avail.map(MetricObservation::state) {
+                            Some(MetricState::Available(avail_val)) => {
+                                format!("{:.2} GiB avail", avail_val.as_f64() / 1_073_741_824.0)
+                            }
+                            _ => "avail n/a".to_owned(),
+                        };
+                        format!("{used_gib:.2} GiB / {total_gib:.2} GiB ({pct}%, {avail_str})")
+                    },
+                    &|| {
+                        let avail_str = match mem_avail.map(MetricObservation::state) {
+                            Some(MetricState::Available(avail_val)) => {
+                                format!("{:.1}G avail", avail_val.as_f64() / 1_073_741_824.0)
+                            }
+                            _ => "avail n/a".to_owned(),
+                        };
+                        format!("{used_gib:.1}/{total_gib:.1}G ({pct}%, {avail_str})")
+                    },
+                ],
+                &|| format!("{used_gib:.1}/{total_gib:.1}G ({pct}%)"),
+            );
+            (pct, label)
         }
         _ => {
             let total_str = mem_total.map_or_else(|| "not probed".to_owned(), value_text);
@@ -2390,12 +2414,21 @@ fn draw_cpu_mem(
                 let total_gib = total / 1_073_741_824.0;
                 let used_gib = used / 1_073_741_824.0;
                 let pct = ((used / total) * 100.0).clamp(0.0, 100.0) as u16;
-                (
-                    pct,
-                    format!("{used_gib:.2} GiB / {total_gib:.2} GiB ({pct}%)"),
-                )
+                let label = pick_fitting_title(
+                    mem_panel_width,
+                    &[&|| format!("{used_gib:.2} GiB / {total_gib:.2} GiB ({pct}%)")],
+                    &|| format!("{used_gib:.1}/{total_gib:.1}G ({pct}%)"),
+                );
+                (pct, label)
             } else {
-                (0, "No swap configured (0 B)".to_owned())
+                (
+                    0,
+                    pick_fitting_title(
+                        mem_panel_width,
+                        &[&|| "No swap configured (0 B)".to_owned()],
+                        &|| "No swap (0 B)".to_owned(),
+                    ),
+                )
             }
         }
         _ => {
@@ -2578,13 +2611,17 @@ fn draw_cpu_mem(
     );
     frame.render_widget(ticks_paragraph, rows[2]);
 
+    let psi_title = pick_fitting_title(
+        rows[3].width,
+        &[
+            &|| " PSI & Load (/proc/pressure & /proc/loadavg) ".to_owned(),
+            &|| " PSI & Load ".to_owned(),
+        ],
+        &|| " Load ".to_owned(),
+    );
     let psi_load_paragraph = Paragraph::new(psi_load_lines)
         .wrap(Wrap { trim: true })
-        .block(
-            Block::default()
-                .title(" PSI & Load (/proc/pressure & /proc/loadavg) ")
-                .borders(Borders::ALL),
-        );
+        .block(Block::default().title(psi_title).borders(Borders::ALL));
     frame.render_widget(psi_load_paragraph, rows[3]);
 
     if show_disk_panel {
@@ -2693,6 +2730,77 @@ fn network_panel_block<'a>(title: String, focused: bool) -> Block<'a> {
     }
 }
 
+/// Compact status tag used when Network diagnostic status bar narrows below 145 columns.
+fn availability_short_tag(status: &SourceAvailability) -> &'static str {
+    match status {
+        SourceAvailability::Available => "ok",
+        SourceAvailability::Unsupported(_) => "unsupp",
+        SourceAvailability::Disabled(_) => "off",
+        SourceAvailability::PermissionDenied(_) => "denied",
+        SourceAvailability::TemporarilyUnavailable(_) => "temp",
+        SourceAvailability::Error(_) => "err",
+    }
+}
+
+/// Formats Network tab top diagnostics summary using width-checked candidate selection across 35..170+ columns.
+fn format_network_summary_text(
+    report: &lidb_core::network::NetworkReport,
+    network_panel: NetworkPanel,
+    width: u16,
+) -> String {
+    let focus = network_panel.label();
+    let ns_desc = match report.namespace() {
+        Some(ns) => match ns.inode() {
+            Some(ino) => format!("Namespace: {} (inode: {ino})", ns.name()),
+            None => format!("Namespace: {}", ns.name()),
+        },
+        None => "Namespace: default / not identified".to_owned(),
+    };
+    let ns_compact = match report.namespace() {
+        Some(ns) => match ns.inode() {
+            Some(ino) => format!("ns:{} ({ino})", ns.name()),
+            None => format!("ns:{}", ns.name()),
+        },
+        None => "ns:default".to_owned(),
+    };
+    let ns_name_only = match report.namespace() {
+        Some(ns) => format!("ns:{}", ns.name()),
+        None => "ns:default".to_owned(),
+    };
+    let if_tag = availability_short_tag(report.interfaces_status());
+    let rt_tag = availability_short_tag(report.routes_status());
+    let sk_tag = availability_short_tag(report.sockets_status());
+
+    pick_fitting_title(
+        width,
+        &[
+            &|| {
+                format!(
+                    "{ns_desc} │ Focus[s]: {focus} │ Ifaces: {} (dropped: {}) │ Routes: {} (dropped: {}) │ Sockets: {} (dropped: {})",
+                    report.interfaces_status().as_str(),
+                    report.dropped_interfaces(),
+                    report.routes_status().as_str(),
+                    report.dropped_routes(),
+                    report.sockets_status().as_str(),
+                    report.dropped_sockets(),
+                )
+            },
+            &|| {
+                format!(
+                    "{ns_compact} │ Focus[s]: {focus} │ I:{if_tag}({}) R:{rt_tag}({}) S:{sk_tag}({})",
+                    report.dropped_interfaces(),
+                    report.dropped_routes(),
+                    report.dropped_sockets(),
+                )
+            },
+            &|| format!("{ns_compact} │ Focus[s]: {focus} │ I:{if_tag} R:{rt_tag} S:{sk_tag}"),
+            &|| format!("{ns_compact} │ Focus[s]: {focus}"),
+            &|| format!("{ns_name_only} │ Focus[s]: {focus}"),
+        ],
+        &|| format!("Focus[s]: {focus}"),
+    )
+}
+
 /// Renders the dedicated Network overview dashboard tab.
 #[allow(clippy::too_many_arguments)]
 fn draw_network(
@@ -2709,6 +2817,7 @@ fn draw_network(
     let Some(report) = network else {
         frame.render_widget(
             Paragraph::new("Reading local procfs network tables; awaiting next sample.")
+                .wrap(Wrap { trim: true })
                 .block(Block::default().title(" Network ").borders(Borders::ALL)),
             area,
         );
@@ -2756,17 +2865,6 @@ fn draw_network(
         None => "Namespace: default / not identified".to_owned(),
     };
 
-    let summary_text = format!(
-        "{ns_desc} │ Focus[s]: {} │ Ifaces: {} (dropped: {}) │ Routes: {} (dropped: {}) │ Sockets: {} (dropped: {})",
-        network_panel.label(),
-        report.interfaces_status().as_str(),
-        report.dropped_interfaces(),
-        report.routes_status().as_str(),
-        report.dropped_routes(),
-        report.sockets_status().as_str(),
-        report.dropped_sockets(),
-    );
-
     if area.height <= 10 {
         let count_status =
             |matched: usize, total: usize, status: &SourceAvailability| match filter_query {
@@ -2799,6 +2897,7 @@ fn draw_network(
     ])
     .split(area);
 
+    let summary_text = format_network_summary_text(report, network_panel, rows[0].width);
     let summary_widget = Paragraph::new(summary_text).block(
         Block::default()
             .title(" Network Diagnostics Status ")
@@ -6550,5 +6649,126 @@ mod tests {
         assert!(!min_metrics.contains("read-only host metrics"));
         assert!(min_metrics.contains("Metrics (0)"));
         assert!(!min_metrics.contains("10000000000000000000ns"));
+    }
+
+    #[test]
+    fn cpu_mem_and_network_panels_adapt_titles_gauges_and_summary_cleanly() {
+        use lidb_core::network::{NetworkNamespace, NetworkReport, SourceAvailability};
+
+        const GIB: u64 = 1_073_741_824;
+        let mut snapshot = Snapshot::new(0, 100, SnapshotMode::Fixture);
+        for (name, val) in [
+            ("memory.total.bytes", 16 * GIB),
+            ("memory.used.bytes", 4 * GIB),
+            ("memory.available.bytes", 10 * GIB),
+            ("swap.total.bytes", 8 * GIB),
+            ("swap.used.bytes", 2 * GIB),
+        ] {
+            snapshot
+                .push(
+                    MetricObservation::new(
+                        name,
+                        "procfs/meminfo",
+                        Unit::Bytes,
+                        0,
+                        MetricState::Available(MetricValue::Integer(val)),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+        }
+
+        let mut net_report = NetworkReport::new(0, 10, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::PermissionDenied("restricted".into()));
+        net_report.set_sockets_status(SourceAvailability::Unsupported("no proc".into()));
+        net_report.set_namespace(Some(
+            NetworkNamespace::new("current", Some(4_026_531_992)).unwrap(),
+        ));
+
+        // Verify all SourceAvailability short tags
+        assert_eq!(availability_short_tag(&SourceAvailability::Available), "ok");
+        assert_eq!(
+            availability_short_tag(&SourceAvailability::Unsupported("x".into())),
+            "unsupp"
+        );
+        assert_eq!(
+            availability_short_tag(&SourceAvailability::Disabled("x".into())),
+            "off"
+        );
+        assert_eq!(
+            availability_short_tag(&SourceAvailability::PermissionDenied("x".into())),
+            "denied"
+        );
+        assert_eq!(
+            availability_short_tag(&SourceAvailability::TemporarilyUnavailable("x".into())),
+            "temp"
+        );
+        assert_eq!(
+            availability_short_tag(&SourceAvailability::Error("x".into())),
+            "err"
+        );
+
+        let mut view = View {
+            update: Some(Update {
+                snapshot,
+                network: None,
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            }),
+            tab: Tab::CpuMemory,
+            ..View::default()
+        };
+
+        // At 100x30 (50/50 -> 48 inner cols), full 2-decimal GiB + avail renders cleanly
+        let wide_cpu = render(100, 30, &mut view);
+        assert!(wide_cpu.contains("4.00 GiB / 16.00 GiB (25%, 10.00 GiB avail)"));
+
+        // At 70x30 (RAM & Swap split 35/35 -> 33 inner cols), fit-checked GiB labels keep availability and %
+        let split_cpu = render(70, 30, &mut view);
+        assert!(split_cpu.contains("4.0/16.0G (25%, 10.0G avail)"));
+        assert!(split_cpu.contains("2.00 GiB / 8.00 GiB (25%)"));
+
+        // At 35x30, long CPU & PSI/Load panel titles fall back without overflowing borders
+        let narrow_cpu = render(35, 30, &mut view);
+        assert!(!narrow_cpu.contains("Overall CPU Utilization"));
+        assert!(narrow_cpu.contains("CPU Utilization"));
+        assert!(!narrow_cpu.contains("/proc/pressure"));
+        assert!(narrow_cpu.contains("PSI & Load"));
+
+        // Tab::Network with network == None wraps loading guidance cleanly at 35 cols
+        view.tab = Tab::Network;
+        let net_loading = render(35, 24, &mut view);
+        assert!(net_loading.contains("awaiting next"));
+        assert!(net_loading.contains("sample."));
+
+        // Populated Network summary adapts cleanly via fit-checking across 180, 150, 80, 60, and 35 cols
+        view.update.as_mut().unwrap().network = Some(net_report);
+        view.network_panel = NetworkPanel::Interfaces;
+        let net_180 = render(180, 24, &mut view);
+        assert!(net_180.contains("Namespace: current (inode: 4026531992)"));
+        assert!(net_180.contains("Sockets: unsupported (dropped: 0)"));
+
+        let net_150 = render(150, 24, &mut view);
+        assert!(net_150.contains("ns:current (4026531992)"));
+        assert!(net_150.contains("I:ok(0) R:denied(0) S:unsupp(0)"));
+
+        let net_82 = render(82, 24, &mut view);
+        assert!(net_82.contains("ns:current (4026531992)"));
+        assert!(net_82.contains("I:ok(0) R:denied(0) S:unsupp(0)"));
+
+        let net_80 = render(80, 24, &mut view);
+        assert!(net_80.contains("ns:current (4026531992)"));
+        assert!(net_80.contains("Focus[s]: Interfaces"));
+        assert!(net_80.contains("I:ok R:denied S:unsupp"));
+
+        let net_60 = render(60, 24, &mut view);
+        assert!(net_60.contains("ns:current (4026531992)"));
+        assert!(net_60.contains("Focus[s]: Interfaces"));
+
+        let net_35 = render(35, 24, &mut view);
+        assert!(net_35.contains("ns:current"));
+        assert!(net_35.contains("Focus[s]: Interfaces"));
     }
 }

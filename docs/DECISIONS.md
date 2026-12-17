@@ -482,3 +482,18 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Alternatives:** Hiding tab state entirely below `80` columns forces blind tab-cycling on compact SSH/tmux panes; wrapping block titles via CSS/layout isn't native to bordered Ratatui `Block` headers.
 
 **Migration / limits:** Minimum supported TUI dimensions remain `35x10`; `#![forbid(unsafe_code)]`, read-only operation, and existing `pick_fitting_title` rules remain unchanged.
+
+## ADR-048 — Adaptive `Tab 2` (`CPU/Mem`) gauges/titles and `Tab 3` (`Network`) compact summary bar (2026-12-17)
+
+**Status:** implemented in Task AG-32.
+
+**Context:** On narrow (`35..79` col) and standard `80..120` col terminals, [`draw_cpu_mem`](../apps/lidash/src/tui.rs) used unguarded 38- and 45-character titles (`" Overall CPU Utilization (/proc/stat) "` and `" PSI & Load (/proc/pressure & /proc/loadavg) "`) that clipped borders below `47` cols and fixed 41+ character `RAM`/`Swap` gauge labels that truncated inside `50%` horizontal splits (`70..95` cols). Meanwhile, [`draw_network`](../apps/lidash/src/tui.rs) rendered an unwrapped initialization paragraph when `network == None` and a ~145-character top status bar that clipped `Routes` and `Sockets` health/drop counts on `80..120` col screens.
+
+**Decision:**
+1. Wrap the `CPU` and `PSI & Load` block titles in [`pick_fitting_title`](../apps/lidash/src/tui.rs) and apply width-checked candidate selection to `mem_label` / `swap_label` against each `Gauge`'s inner border width so percentage and available GiB remain visible inside split panes without fixed magic width cutoffs or dead branches.
+2. Add `.wrap(Wrap { trim: true })` to `Tab::Network`'s `awaiting next sample` paragraph and extract [`format_network_summary_text`](../apps/lidash/src/tui.rs) + `availability_short_tag` using [`pick_fitting_title`](../apps/lidash/src/tui.rs) across `width - 2` inner columns (progressing cleanly from full verbose status to compact drop counts, compact status tags, `ns:<name> (<inode>) │ Focus[s]`, `ns:<name> │ Focus[s]`, and `Focus[s]`).
+3. Expand [`cpu_mem_and_network_panels_adapt_titles_gauges_and_summary_cleanly`](../apps/lidash/src/tui.rs) to cover all 6 `SourceAvailability` short tags, `100`/`70`/`35`-col `Tab 2` layouts, `35`-col wrapped network loading text, and `180`/`150`/`80`/`60`/`35`-col network summary formatting with `"current"` + 10-digit inode and `Interfaces` focus.
+
+**Alternatives:** Wrapping the 1-row `Network Diagnostics Status` bar across multiple vertical lines would consume panel rows needed for `Interfaces`, `Routes`, and `Sockets` on `20..24`-row terminals.
+
+**Migration / limits:** Minimum TUI dimensions remain `35x10`; `#![forbid(unsafe_code)]`, read-only operation, and existing `"Focus[s]: ..."` / namespace inode contracts remain unchanged.
