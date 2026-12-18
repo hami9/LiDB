@@ -46,6 +46,94 @@ pub fn snapshot_text(snapshot: &Snapshot) -> String {
     out
 }
 
+fn namespace_suffix(ns: Option<&lidb_core::network::NetworkNamespace>) -> String {
+    match ns {
+        Some(ns) => match ns.inode() {
+            Some(ino) => format!(" | ns: {}[{ino}]", ns.name()),
+            None => format!(" | ns: {}", ns.name()),
+        },
+        None => String::new(),
+    }
+}
+
+fn write_route_line(out: &mut String, route: &lidb_core::network::RouteRecord) {
+    let gw_text = match route.gateway() {
+        Some(gw) => format!(" via {gw}"),
+        None => String::new(),
+    };
+    let metric_text = match route.metric() {
+        Some(metric) => format!(" metric {metric}"),
+        None => String::new(),
+    };
+    let src_text = match (route.source_prefix(), route.source_prefix_len()) {
+        (Some(src), Some(len)) => format!(" from {src}/{len}"),
+        _ => String::new(),
+    };
+    let _ = writeln!(
+        out,
+        "{}/{}{} dev {}{}{}",
+        route.destination(),
+        route.prefix_len(),
+        src_text,
+        route.interface(),
+        gw_text,
+        metric_text
+    );
+}
+
+fn write_interface_line(out: &mut String, iface: &lidb_core::network::InterfaceRecord) {
+    let idx_text = match iface.ifindex() {
+        Some(idx) => format!("{idx}: "),
+        None => String::new(),
+    };
+    let mtu_text = match iface.mtu() {
+        Some(mtu) => format!(" mtu {mtu}"),
+        None => String::new(),
+    };
+    let speed_text = match iface.speed_mbps() {
+        Some(speed) => format!(" speed {speed}Mbps"),
+        None => String::new(),
+    };
+    let mac_text = match iface.mac_address() {
+        Some(mac) => format!(" link/ether {mac}"),
+        None => String::new(),
+    };
+    let flags_text = if !iface.flags().is_empty() {
+        format!(" <{}>", iface.flags().join(","))
+    } else {
+        String::new()
+    };
+    let _ = writeln!(
+        out,
+        "{}{}: state {}{}{}{}{}",
+        idx_text,
+        iface.name(),
+        iface.oper_state().as_str(),
+        flags_text,
+        mtu_text,
+        speed_text,
+        mac_text
+    );
+}
+
+fn write_socket_line(out: &mut String, socket: &lidb_core::network::SocketRecord) {
+    let local = format_socket_endpoint(socket.local_address(), socket.local_port());
+    let endpoints = match (socket.remote_address(), socket.remote_port()) {
+        (Some(addr), Some(port)) => format!("{local} -> {}", format_socket_endpoint(addr, port)),
+        _ => local,
+    };
+    let ino_text = match socket.inode() {
+        Some(ino) => format!(" ino:{ino}"),
+        None => String::new(),
+    };
+    let _ = writeln!(
+        out,
+        "{:<4} {endpoints:<36} state:{}{ino_text}",
+        socket.protocol().as_str(),
+        socket.state().as_str()
+    );
+}
+
 pub fn routes_text(report: &lidb_collect::RouteReport) -> String {
     let mut out = format!(
         "LiDB {} routes | collector_monotonic={}ns | collection={}ns | v4: {} | v6: {} | dropped={}\n",
@@ -66,28 +154,7 @@ pub fn routes_text(report: &lidb_collect::RouteReport) -> String {
     }
     if !report.routes.is_empty() {
         for route in &report.routes {
-            let gw_text = match route.gateway() {
-                Some(gw) => format!(" via {gw}"),
-                None => String::new(),
-            };
-            let metric_text = match route.metric() {
-                Some(metric) => format!(" metric {metric}"),
-                None => String::new(),
-            };
-            let src_text = match (route.source_prefix(), route.source_prefix_len()) {
-                (Some(src), Some(len)) => format!(" from {src}/{len}"),
-                _ => String::new(),
-            };
-            let _ = writeln!(
-                out,
-                "{}/{}{} dev {}{}{}",
-                route.destination(),
-                route.prefix_len(),
-                src_text,
-                route.interface(),
-                gw_text,
-                metric_text
-            );
+            write_route_line(&mut out, route);
         }
     }
     for (family, label, status) in [
@@ -118,13 +185,7 @@ pub fn routes_text(report: &lidb_collect::RouteReport) -> String {
 }
 
 pub fn interfaces_text(report: &lidb_collect::InterfaceReport) -> String {
-    let ns_text = match &report.namespace {
-        Some(ns) => match ns.inode() {
-            Some(ino) => format!(" | ns: {}[{ino}]", ns.name()),
-            None => format!(" | ns: {}", ns.name()),
-        },
-        None => String::new(),
-    };
+    let ns_text = namespace_suffix(report.namespace.as_ref());
     let mut out = format!(
         "LiDB {} interfaces | collector_monotonic={}ns | collection={}ns | status: {}{} | dropped={}\n",
         mode_name(report.mode),
@@ -144,38 +205,7 @@ pub fn interfaces_text(report: &lidb_collect::InterfaceReport) -> String {
     }
     if !report.interfaces.is_empty() {
         for iface in &report.interfaces {
-            let idx_text = match iface.ifindex() {
-                Some(idx) => format!("{idx}: "),
-                None => String::new(),
-            };
-            let mtu_text = match iface.mtu() {
-                Some(mtu) => format!(" mtu {mtu}"),
-                None => String::new(),
-            };
-            let speed_text = match iface.speed_mbps() {
-                Some(speed) => format!(" speed {speed}Mbps"),
-                None => String::new(),
-            };
-            let mac_text = match iface.mac_address() {
-                Some(mac) => format!(" link/ether {mac}"),
-                None => String::new(),
-            };
-            let flags_text = if !iface.flags().is_empty() {
-                format!(" <{}>", iface.flags().join(","))
-            } else {
-                String::new()
-            };
-            let _ = writeln!(
-                out,
-                "{}{}: state {}{}{}{}{}",
-                idx_text,
-                iface.name(),
-                iface.oper_state().as_str(),
-                flags_text,
-                mtu_text,
-                speed_text,
-                mac_text
-            );
+            write_interface_line(&mut out, iface);
         }
     } else if !report.status.is_available() {
         let _ = writeln!(out, "interfaces table unavailable");
@@ -218,23 +248,7 @@ pub fn sockets_text(report: &lidb_collect::SocketReport) -> String {
     }
     if !report.sockets.is_empty() {
         for socket in &report.sockets {
-            let remote_text = match (socket.remote_address(), socket.remote_port()) {
-                (Some(addr), Some(port)) => format!(" -> {}", format_socket_endpoint(addr, port)),
-                _ => String::new(),
-            };
-            let ino_text = match socket.inode() {
-                Some(ino) => format!(" ino:{ino}"),
-                None => String::new(),
-            };
-            let _ = writeln!(
-                out,
-                "{:<4} {}{:<16} state:{}{}",
-                socket.protocol().as_str(),
-                format_socket_endpoint(socket.local_address(), socket.local_port()),
-                remote_text,
-                socket.state().as_str(),
-                ino_text
-            );
+            write_socket_line(&mut out, socket);
         }
     } else if !report.consolidated_status().is_available() {
         let _ = writeln!(out, "sockets table unavailable");
@@ -247,13 +261,7 @@ pub fn sockets_text(report: &lidb_collect::SocketReport) -> String {
 }
 
 pub fn network_text(report: &lidb_core::network::NetworkReport) -> String {
-    let ns_text = match report.namespace() {
-        Some(ns) => match ns.inode() {
-            Some(ino) => format!(" | ns: {}[{ino}]", ns.name()),
-            None => format!(" | ns: {}", ns.name()),
-        },
-        None => String::new(),
-    };
+    let ns_text = namespace_suffix(report.namespace());
     let mut out = format!(
         "LiDB {} network | collector_monotonic={}ns | collection={}ns | ifaces: {} | routes: {} | sockets: {}{} | dropped={}\n",
         mode_name(report.mode()),
@@ -279,38 +287,7 @@ pub fn network_text(report: &lidb_core::network::NetworkReport) -> String {
     out.push_str("\n--- Interfaces ---\n");
     if !report.interfaces().is_empty() {
         for iface in report.interfaces() {
-            let idx_text = match iface.ifindex() {
-                Some(idx) => format!("{idx}: "),
-                None => String::new(),
-            };
-            let mtu_text = match iface.mtu() {
-                Some(mtu) => format!(" mtu {mtu}"),
-                None => String::new(),
-            };
-            let speed_text = match iface.speed_mbps() {
-                Some(speed) => format!(" speed {speed}Mbps"),
-                None => String::new(),
-            };
-            let mac_text = match iface.mac_address() {
-                Some(mac) => format!(" link/ether {mac}"),
-                None => String::new(),
-            };
-            let flags_text = if !iface.flags().is_empty() {
-                format!(" <{}>", iface.flags().join(","))
-            } else {
-                String::new()
-            };
-            let _ = writeln!(
-                out,
-                "{}{}: state {}{}{}{}{}",
-                idx_text,
-                iface.name(),
-                iface.oper_state().as_str(),
-                flags_text,
-                mtu_text,
-                speed_text,
-                mac_text
-            );
+            write_interface_line(&mut out, iface);
         }
     } else if !report.interfaces_status().is_available() {
         let _ = writeln!(out, "interfaces table unavailable");
@@ -323,28 +300,7 @@ pub fn network_text(report: &lidb_core::network::NetworkReport) -> String {
     out.push_str("\n--- Routes ---\n");
     if !report.routes().is_empty() {
         for route in report.routes() {
-            let gw_text = match route.gateway() {
-                Some(gw) => format!(" via {gw}"),
-                None => String::new(),
-            };
-            let metric_text = match route.metric() {
-                Some(metric) => format!(" metric {metric}"),
-                None => String::new(),
-            };
-            let src_text = match (route.source_prefix(), route.source_prefix_len()) {
-                (Some(src), Some(len)) => format!(" from {src}/{len}"),
-                _ => String::new(),
-            };
-            let _ = writeln!(
-                out,
-                "{}/{}{} dev {}{}{}",
-                route.destination(),
-                route.prefix_len(),
-                src_text,
-                route.interface(),
-                gw_text,
-                metric_text
-            );
+            write_route_line(&mut out, route);
         }
     } else if !report.routes_status().is_available() {
         let _ = writeln!(out, "routing table unavailable");
@@ -357,23 +313,7 @@ pub fn network_text(report: &lidb_core::network::NetworkReport) -> String {
     out.push_str("\n--- Sockets ---\n");
     if !report.sockets().is_empty() {
         for socket in report.sockets() {
-            let remote_text = match (socket.remote_address(), socket.remote_port()) {
-                (Some(addr), Some(port)) => format!(" -> {}", format_socket_endpoint(addr, port)),
-                _ => String::new(),
-            };
-            let ino_text = match socket.inode() {
-                Some(ino) => format!(" ino:{ino}"),
-                None => String::new(),
-            };
-            let _ = writeln!(
-                out,
-                "{:<4} {}{:<16} state:{}{}",
-                socket.protocol().as_str(),
-                format_socket_endpoint(socket.local_address(), socket.local_port()),
-                remote_text,
-                socket.state().as_str(),
-                ino_text
-            );
+            write_socket_line(&mut out, socket);
         }
     } else if !report.sockets_status().is_available() {
         let _ = writeln!(out, "sockets table unavailable");
@@ -735,5 +675,183 @@ mod tests {
         assert!(text.contains("[::1]:51234 -> [2001:db8::1]:443"));
         assert!(text.contains("state:syn_sent->established"));
         assert!(text.contains("rtt:900us"));
+    }
+
+    #[test]
+    fn socket_and_network_text_separate_state_for_long_endpoints_and_share_helpers() {
+        use lidb_core::network::{
+            InterfaceOperState, InterfaceRecord, NetworkNamespace, NetworkReport, RouteRecord,
+            SocketProtocol, SocketRecord, SocketState, SourceAvailability,
+        };
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let mut net = NetworkReport::new(100, 10, SnapshotMode::Fixture);
+        net.set_interfaces_status(SourceAvailability::Available);
+        net.set_routes_status(SourceAvailability::Available);
+        net.set_sockets_status(SourceAvailability::Available);
+        net.set_namespace(Some(
+            NetworkNamespace::new("host", Some(4_026_531_992)).unwrap(),
+        ));
+
+        let iface = InterfaceRecord::new("eth0", InterfaceOperState::Up)
+            .unwrap()
+            .with_ifindex(2)
+            .with_mtu(1500)
+            .with_speed_mbps(1000);
+        net.push_interface(iface.clone()).unwrap();
+
+        let route = RouteRecord::new("2001:db8::".parse().unwrap(), 48, "eth0")
+            .unwrap()
+            .with_gateway("fe80::1".parse().unwrap())
+            .unwrap()
+            .with_metric(100);
+        net.push_route(route.clone()).unwrap();
+
+        let listen = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            80,
+            SocketState::Listen,
+        )
+        .with_inode(111);
+        let ipv4_conn = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)),
+            54321,
+            SocketState::Established,
+        )
+        .with_remote(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), 443)
+        .unwrap()
+        .with_inode(222);
+        let ipv6_conn = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x5678, 0, 0, 0, 1)),
+            65535,
+            SocketState::Established,
+        )
+        .with_remote(
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0x1234, 0x5678, 0, 0, 0, 2)),
+            443,
+        )
+        .unwrap()
+        .with_inode(4242);
+        net.push_socket(listen.clone()).unwrap();
+        net.push_socket(ipv4_conn.clone()).unwrap();
+        net.push_socket(ipv6_conn.clone()).unwrap();
+
+        let sock_report = lidb_collect::SocketReport {
+            schema_version: "0.1",
+            mode: SnapshotMode::Fixture,
+            clock_source: "collector_monotonic",
+            monotonic_ns: 100,
+            collection_duration_ns: 10,
+            tcp_v4_source: "procfs/net/tcp",
+            tcp_v6_source: "procfs/net/tcp6",
+            udp_v4_source: "procfs/net/udp",
+            udp_v6_source: "procfs/net/udp6",
+            tcp_v4_status: SourceAvailability::Available,
+            tcp_v6_status: SourceAvailability::Available,
+            udp_v4_status: SourceAvailability::Available,
+            udp_v6_status: SourceAvailability::Available,
+            sockets: vec![listen, ipv4_conn, ipv6_conn],
+            dropped_sockets: 0,
+        };
+        let iface_report = lidb_collect::InterfaceReport {
+            schema_version: "0.1",
+            mode: SnapshotMode::Fixture,
+            clock_source: "collector_monotonic",
+            monotonic_ns: 100,
+            collection_duration_ns: 10,
+            source: "sysfs/class/net",
+            status: SourceAvailability::Available,
+            namespace: Some(NetworkNamespace::new("host", Some(4_026_531_992)).unwrap()),
+            interfaces: vec![iface],
+            dropped_interfaces: 0,
+        };
+        let route_report = lidb_collect::RouteReport {
+            schema_version: "0.1",
+            mode: SnapshotMode::Fixture,
+            clock_source: "collector_monotonic",
+            monotonic_ns: 100,
+            collection_duration_ns: 10,
+            v4_source: "procfs/net/route",
+            v6_source: "procfs/net/ipv6_route",
+            v4_status: SourceAvailability::Available,
+            v6_status: SourceAvailability::Available,
+            routes: vec![route],
+            dropped_routes: 0,
+        };
+
+        let net_txt = network_text(&net);
+        let sock_txt = sockets_text(&sock_report);
+        let iface_txt = interfaces_text(&iface_report);
+        let route_txt = routes_text(&route_report);
+
+        // Unified 36-column endpoint padding aligns listening sockets and preserves spacing before `state:`
+        let expected_listen = format!("tcp  {:<36} state:listen ino:111", "0.0.0.0:80");
+        let expected_v4 = "tcp  192.168.1.10:54321 -> 93.184.216.34:443 state:established ino:222";
+        let expected_v6 = "tcp  [2001:db8:1234:5678::1]:65535 -> [2001:db8:1234:5678::2]:443 state:established ino:4242";
+        for text in [&net_txt, &sock_txt] {
+            assert!(text.contains(&expected_listen));
+            assert!(text.contains(expected_v4));
+            assert!(text.contains(expected_v6));
+        }
+
+        // Single-table reports match network_text formatting identically
+        let expected_iface = "2: eth0: state up mtu 1500 speed 1000Mbps";
+        let expected_route = "2001:db8::/48 dev eth0 via fe80::1 metric 100";
+        assert!(iface_txt.contains(" | ns: host[4026531992]"));
+        assert!(net_txt.contains(" | ns: host[4026531992]"));
+        assert!(iface_txt.contains(expected_iface) && net_txt.contains(expected_iface));
+        assert!(route_txt.contains(expected_route) && net_txt.contains(expected_route));
+
+        // Optional None fields (namespace inode, socket inode, route gw/metric, iface idx/mtu/speed) & SADR
+        assert_eq!(
+            namespace_suffix(Some(&NetworkNamespace::new("netns-a", None).unwrap())),
+            " | ns: netns-a"
+        );
+        let mut bare_sock = String::new();
+        write_socket_line(
+            &mut bare_sock,
+            &SocketRecord::new(
+                SocketProtocol::Udp,
+                IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+                5353,
+                SocketState::Listen,
+            ),
+        );
+        assert_eq!(
+            bare_sock,
+            format!("udp  {:<36} state:listen\n", "[2001:db8::1]:5353")
+        );
+        let mut sadr_route = String::new();
+        write_route_line(
+            &mut sadr_route,
+            &RouteRecord::new("2001:db8:2::".parse().unwrap(), 48, "wg0")
+                .unwrap()
+                .with_source_prefix("2001:db8:1::".parse().unwrap(), 64)
+                .unwrap(),
+        );
+        assert_eq!(sadr_route, "2001:db8:2::/48 from 2001:db8:1::/64 dev wg0\n");
+        let mut minimal_iface = String::new();
+        write_interface_line(
+            &mut minimal_iface,
+            &InterfaceRecord::new("wg0", InterfaceOperState::Unknown)
+                .unwrap()
+                .with_flags(vec!["POINTOPOINT".into(), "UP".into()])
+                .unwrap()
+                .with_mac_address("00:15:5d:01:02:03")
+                .unwrap(),
+        );
+        assert_eq!(
+            minimal_iface,
+            "wg0: state unknown <POINTOPOINT,UP> link/ether 00:15:5d:01:02:03\n"
+        );
+
+        // export_text delegates through network_text and retains identical socket lines
+        let snap = Snapshot::new(100, 10, SnapshotMode::Fixture);
+        let doctor = DoctorReport::from_snapshot(&snap);
+        let exported = export_text(&EvidenceExport::new(&snap, doctor, &net, 100, 10));
+        assert!(exported.contains(expected_v6));
     }
 }

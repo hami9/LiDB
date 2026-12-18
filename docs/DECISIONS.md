@@ -512,3 +512,18 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Alternatives:** Retaining 5 static percentage columns in `Sockets` or 4 in `Routes` forces mid-address clipping on `35..80` columns while wasting `Fill` room on `120+` columns.
 
 **Migration / limits:** `Tab 3` summary bar, `s`/`S` section focus, and `Enter` detail modals remain unchanged; `#![forbid(unsafe_code)]` and read-only guarantees hold.
+
+## ADR-050 — Shared CLI network text formatters and unified socket endpoint alignment (2026-12-18)
+
+**Status:** implemented in Task AG-34.
+
+**Context:** In [`output.rs`](../apps/lidash/src/output.rs), `routes_text`, `interfaces_text`, `sockets_text`, and `network_text` duplicated namespace, route, interface, and socket record formatting logic across `routes`, `interfaces`, `sockets`, `network`, and `export`, risking CLI output drift. In addition, `sockets_text` and `network_text` formatted socket endpoints as `"{:<4} {}{:<16} state:{}{}"`—leaving local endpoints unpadded while padding only the remote suffix to 16 columns, producing uneven alignment between listening and connected sockets.
+
+**Decision:**
+1. Extract shared helpers `namespace_suffix`, `write_route_line`, `write_interface_line`, and `write_socket_line` in [`output.rs`](../apps/lidash/src/output.rs) and reuse them across `routes_text`, `interfaces_text`, `sockets_text`, and `network_text` (and transitively `export_text`).
+2. Format socket endpoints as `"{:<4} {endpoints:<36} state:{}{ino_text}"` in `write_socket_line` for consistent column alignment across listening and connected sockets while keeping an explicit space before `state:` for any endpoint length.
+3. Add [`socket_and_network_text_separate_state_for_long_endpoints_and_share_helpers`](../apps/lidash/src/output.rs) verifying full listen line alignment, connected IPv4 and full-length IPv6 sockets, optional `None` fields (namespace inode, socket inode, route gateway/metric, interface idx/mtu/speed), SADR `from <src>/<len>`, single-table parity, and `export_text` delegation.
+
+**Alternatives:** Maintaining separate per-command loops preserves duplication and invites drift between single-table and consolidated CLI outputs.
+
+**Migration / limits:** JSON schemas (`0.1`) remain unchanged; whitespace padding before `state:` shifted to a unified 36-column `endpoints` field (while `ino:<ino>` remains optional when `inode` is `None`); `#![forbid(unsafe_code)]` and read-only guarantees hold.

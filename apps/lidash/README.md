@@ -107,7 +107,7 @@ Disappearing interfaces during enumeration do not cause collection aborts.
 `sockets` explicitly reads TCP and UDP socket endpoints from `/proc/net/{tcp,tcp6,udp,udp6}`.
 Its socket-only JSON schema `0.1` reports protocol (`tcp`, `udp`), local and remote IP/port endpoints, connection state, and socket inode numbers.
 Output is bounded by `MAX_NETWORK_SOCKETS = 2048`, tracking omissions in `dropped_sockets`. Sockets collection is strictly read-only and non-privileged; it does not map sockets to PIDs or inspect process state.
-Explicit `--proc-root PATH` labels the output `fixture`. Text displays protocol, endpoints, connection state, and inode cleanly.
+Explicit `--proc-root PATH` labels the output `fixture`. Text displays protocol, endpoints (RFC-bracketed IPv6 in a unified 36-column field before `state:`), connection state, and optional inode via shared formatting helpers across `sockets`, `network`, and `export`.
 
 `export` captures a unified offline diagnostic evidence bundle aggregating host metrics snapshot, source doctor capabilities, and network telemetry into a structured JSON or text report.
 Its export schema `0.1` embeds an explicit privacy declaration: non-root, read-only, metadata-only with zero packet payloads, zero decrypted TLS, zero process arguments, zero environments, and zero secrets.
