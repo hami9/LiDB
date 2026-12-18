@@ -497,3 +497,18 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Alternatives:** Wrapping the 1-row `Network Diagnostics Status` bar across multiple vertical lines would consume panel rows needed for `Interfaces`, `Routes`, and `Sockets` on `20..24`-row terminals.
 
 **Migration / limits:** Minimum TUI dimensions remain `35x10`; `#![forbid(unsafe_code)]`, read-only operation, and existing `"Focus[s]: ..."` / namespace inode contracts remain unchanged.
+
+## ADR-049 — Responsive `Routes` and `Sockets` table layouts in `Tab 3` (`Network`) (2026-12-18)
+
+**Status:** implemented in Task AG-33.
+
+**Context:** On `Tab 3` (`Network`), the `Interfaces` panel adapted responsively across width tiers, whereas [`draw_network`](../apps/lidash/src/tui.rs) still rendered `Routes` (`[40%, 30%, 18%, 12%]`) and `Sockets` (`[Length(6), 32%, 32%, 18%, Length(12)]`) with fixed column counts and over-constrained percentage widths—truncating IPv6 prefixes, `wlp0s20f3` interface names, and bracketed IPv6 endpoints (`[::1]:51234`, `[2001:db8::1]:443`) on `35`-to-`80`-column terminals while leaving slack on wide screens.
+
+**Decision:**
+1. Make `Routes` adapt across width tiers: `route_area.width >= 52` shows `Destination`, `Gateway`, `Iface` (`Length(15)` at `>= 68`, `Length(11)` at `52..68`), and `Metric` (`Length(6)`) with `[Fill(3), Fill(2)]` route/gateway widths; `< 52` (including `80`-col side-by-side splits) omits `Metric` and uses `Length(9)` for `Iface` while retaining `Metric` in `Enter` detail.
+2. Make `Sockets` adapt across 3 tiers with `Length(5)` for `Proto`: `>= 76` shows 5 columns (`Proto`, `Local`, `Remote`, `State`, `Inode`) using `Fill(1)` for both endpoints; `50..76` merges endpoints (`{local} -> {remote}`) with `State` (`Length(11)`) and `Inode`; `< 50` omits `Inode` (retained in `Enter` detail) while preserving `Length(11)` for full `"established"`/`"close_wait"` states and endpoint previews down to `35` columns.
+3. Add [`network_routes_and_sockets_adapt_columns_responsively`](../apps/lidash/src/tui.rs) testing `120`, `80`, `76`/`75`, `64`, `52`/`51`, `50`/`49`, and `35`-column layouts with IPv6 routes (`2001:db8::/48`) and bracketed IPv6 TCP sockets.
+
+**Alternatives:** Retaining 5 static percentage columns in `Sockets` or 4 in `Routes` forces mid-address clipping on `35..80` columns while wasting `Fill` room on `120+` columns.
+
+**Migration / limits:** `Tab 3` summary bar, `s`/`S` section focus, and `Enter` detail modals remain unchanged; `#![forbid(unsafe_code)]` and read-only guarantees hold.

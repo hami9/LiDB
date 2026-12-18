@@ -3049,6 +3049,34 @@ fn draw_network(
             route_area,
         );
     } else {
+        let show_metric = route_area.width >= 52;
+        let iface_width = if route_area.width >= 68 {
+            15
+        } else if show_metric {
+            11
+        } else {
+            9
+        };
+        let (headers, widths): (Vec<&str>, Vec<Constraint>) = if show_metric {
+            (
+                vec!["Destination", "Gateway", "Iface", "Metric"],
+                vec![
+                    Constraint::Fill(3),
+                    Constraint::Fill(2),
+                    Constraint::Length(iface_width),
+                    Constraint::Length(6),
+                ],
+            )
+        } else {
+            (
+                vec!["Destination", "Gateway", "Iface"],
+                vec![
+                    Constraint::Fill(3),
+                    Constraint::Fill(2),
+                    Constraint::Length(iface_width),
+                ],
+            )
+        };
         let route_rows: Vec<Row> = filtered_routes
             .iter()
             .skip(route_start)
@@ -3057,25 +3085,17 @@ fn draw_network(
                 let dst = format!("{}/{}", route.destination(), route.prefix_len());
                 let gw = route.gateway().map_or("-".into(), |g| g.to_string());
                 let iface = route.interface().to_string();
-                let metric = route.metric().map_or("-".into(), |m| m.to_string());
-                Row::new(vec![dst, gw, iface, metric])
+                let mut cells = vec![dst, gw, iface];
+                if show_metric {
+                    cells.push(route.metric().map_or("-".into(), |m| m.to_string()));
+                }
+                Row::new(cells)
             })
             .collect();
 
-        let route_table = Table::new(
-            route_rows,
-            [
-                Constraint::Percentage(40),
-                Constraint::Percentage(30),
-                Constraint::Percentage(18),
-                Constraint::Percentage(12),
-            ],
-        )
-        .header(
-            Row::new(["Destination", "Gateway", "Iface", "Metric"])
-                .style(Style::default().add_modifier(Modifier::BOLD)),
-        )
-        .block(route_block);
+        let route_table = Table::new(route_rows, widths)
+            .header(Row::new(headers).style(Style::default().add_modifier(Modifier::BOLD)))
+            .block(route_block);
         frame.render_widget(route_table, route_area);
     }
 
@@ -3111,43 +3131,67 @@ fn draw_network(
         }
     }
 
+    let wide_sockets = rows[2].width >= 76;
+    let medium_sockets = rows[2].width >= 50;
+    let (sock_headers, sock_widths): (Vec<&str>, Vec<Constraint>) = if wide_sockets {
+        (
+            vec!["Proto", "Local", "Remote", "State", "Inode"],
+            vec![
+                Constraint::Length(5),
+                Constraint::Fill(1),
+                Constraint::Fill(1),
+                Constraint::Length(12),
+                Constraint::Length(10),
+            ],
+        )
+    } else if medium_sockets {
+        (
+            vec!["Proto", "Endpoints", "State", "Inode"],
+            vec![
+                Constraint::Length(5),
+                Constraint::Fill(1),
+                Constraint::Length(11),
+                Constraint::Length(10),
+            ],
+        )
+    } else {
+        (
+            vec!["Proto", "Endpoints", "State"],
+            vec![
+                Constraint::Length(5),
+                Constraint::Fill(1),
+                Constraint::Length(11),
+            ],
+        )
+    };
+
     let sock_rows: Vec<Row> = filtered_sockets
         .iter()
         .skip(start)
         .take(sock_data_cap)
         .map(|sock| {
+            let proto = sock.protocol().as_str().to_string();
             let local =
                 crate::output::format_socket_endpoint(sock.local_address(), sock.local_port());
             let remote = match (sock.remote_address(), sock.remote_port()) {
                 (Some(addr), Some(port)) => crate::output::format_socket_endpoint(addr, port),
                 _ => "*".to_owned(),
             };
+            let state = sock.state().as_str().to_string();
             let ino = sock.inode().map_or("-".into(), |i| i.to_string());
-            Row::new(vec![
-                sock.protocol().as_str().to_string(),
-                local,
-                remote,
-                sock.state().as_str().to_string(),
-                ino,
-            ])
+            if wide_sockets {
+                Row::new(vec![proto, local, remote, state, ino])
+            } else if medium_sockets {
+                Row::new(vec![proto, format!("{local} -> {remote}"), state, ino])
+            } else {
+                Row::new(vec![proto, format!("{local} -> {remote}"), state])
+            }
         })
         .collect();
 
-    let sock_table = Table::new(
-        sock_rows,
-        [
-            Constraint::Length(6),
-            Constraint::Percentage(32),
-            Constraint::Percentage(32),
-            Constraint::Percentage(18),
-            Constraint::Length(12),
-        ],
-    )
-    .header(
-        Row::new(["Proto", "Local", "Remote", "State", "Inode"])
-            .style(Style::default().add_modifier(Modifier::BOLD)),
-    )
-    .block(socket_block);
+    let sock_table = Table::new(sock_rows, sock_widths)
+        .header(Row::new(sock_headers).style(Style::default().add_modifier(Modifier::BOLD)))
+        .block(socket_block);
 
     frame.render_widget(sock_table, rows[2]);
 }
@@ -6770,5 +6814,141 @@ mod tests {
         let net_35 = render(35, 24, &mut view);
         assert!(net_35.contains("ns:current"));
         assert!(net_35.contains("Focus[s]: Interfaces"));
+    }
+
+    #[test]
+    fn network_routes_and_sockets_adapt_columns_responsively() {
+        use lidb_core::network::{
+            InterfaceOperState, InterfaceRecord, NetworkReport, RouteRecord, SocketProtocol,
+            SocketRecord, SocketState, SourceAvailability,
+        };
+        use std::net::{IpAddr, Ipv6Addr};
+
+        let mut net_report = NetworkReport::new(100, 10, SnapshotMode::Fixture);
+        net_report.set_interfaces_status(SourceAvailability::Available);
+        net_report.set_routes_status(SourceAvailability::Available);
+        net_report.set_sockets_status(SourceAvailability::Available);
+        net_report
+            .push_interface(InterfaceRecord::new("wlp0s20f3", InterfaceOperState::Up).unwrap())
+            .unwrap();
+
+        let route = RouteRecord::new("2001:db8::".parse().unwrap(), 48, "wlp0s20f3")
+            .unwrap()
+            .with_gateway("fe80::1".parse().unwrap())
+            .unwrap()
+            .with_metric(777);
+        net_report.push_route(route).unwrap();
+
+        let sock = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            51234,
+            SocketState::Established,
+        )
+        .with_remote("2001:db8::1".parse().unwrap(), 443)
+        .unwrap()
+        .with_inode(987_654_321);
+        net_report.push_socket(sock).unwrap();
+
+        let mut view = fixture();
+        view.tab = Tab::Network;
+        view.update.as_mut().unwrap().network = Some(net_report);
+
+        let render_rows = |width: u16, height: u16, v: &mut View| -> Vec<String> {
+            render(width, height, v)
+                .chars()
+                .collect::<Vec<_>>()
+                .chunks(width as usize)
+                .map(|c| c.iter().collect())
+                .collect()
+        };
+
+        // Wide (120 cols): Routes shows Metric/777/wlp0s20f3 and Sockets shows separate Local/Remote + Inode
+        let wide_rows = render_rows(120, 30, &mut view);
+        let wide = wide_rows.join("\n");
+        let wide_route_hdr = wide_rows
+            .iter()
+            .find(|r| r.contains("Destination"))
+            .unwrap();
+        assert!(wide_route_hdr.contains("Metric"));
+        assert!(wide.contains("777"));
+        assert!(wide.contains("wlp0s20f3"));
+        assert!(wide.contains("[::1]:51234"));
+        assert!(wide.contains("[2001:db8::1]:443"));
+        assert!(wide.contains("987654321"));
+
+        // Standard (80 cols -> route_area=40): Routes omits Metric to preserve IPv6 prefix/gw; Sockets keeps separate cols + Inode
+        let std_rows = render_rows(80, 30, &mut view);
+        let standard = std_rows.join("\n");
+        let std_route_hdr = std_rows.iter().find(|r| r.contains("Destination")).unwrap();
+        assert!(!std_route_hdr.contains("Metric"));
+        assert!(!standard.contains("777"));
+        assert!(standard.contains("2001:db8::/48"));
+        assert!(standard.contains("fe80::1"));
+        let std_sock_hdr = std_rows.iter().find(|r| r.contains("Proto")).unwrap();
+        assert!(std_sock_hdr.contains("Local") && std_sock_hdr.contains("Remote"));
+        assert!(standard.contains("[::1]:51234"));
+        assert!(standard.contains("[2001:db8::1]:443"));
+        assert!(standard.contains("987654321"));
+
+        // Medium (64 cols -> stacked routes=64 >= 52; sockets=64 in 50..76): Sockets combines Endpoints while keeping Inode
+        let med_rows = render_rows(64, 30, &mut view);
+        let medium = med_rows.join("\n");
+        let med_route_hdr = med_rows.iter().find(|r| r.contains("Destination")).unwrap();
+        assert!(med_route_hdr.contains("Metric"));
+        assert!(medium.contains("777"));
+        let med_sock_hdr = med_rows.iter().find(|r| r.contains("Proto")).unwrap();
+        assert!(med_sock_hdr.contains("Endpoints") && med_sock_hdr.contains("Inode"));
+        assert!(medium.contains("[::1]:51234 -> [2001:db8::1]:443"));
+        assert!(medium.contains("987654321"));
+
+        // Exact Sockets/Routes tier boundaries (76 vs 75, 52 vs 51, 50 vs 49)
+        let s76_rows = render_rows(76, 30, &mut view);
+        let s76_sock_hdr = s76_rows.iter().find(|r| r.contains("Proto")).unwrap();
+        assert!(s76_sock_hdr.contains("Local") && s76_sock_hdr.contains("Remote"));
+
+        let s75_rows = render_rows(75, 30, &mut view);
+        let s75_sock_hdr = s75_rows.iter().find(|r| r.contains("Proto")).unwrap();
+        assert!(s75_sock_hdr.contains("Endpoints") && s75_sock_hdr.contains("Inode"));
+
+        let s52_rows = render_rows(52, 30, &mut view);
+        assert!(s52_rows
+            .iter()
+            .find(|r| r.contains("Destination"))
+            .unwrap()
+            .contains("Metric"));
+
+        let s51_rows = render_rows(51, 30, &mut view);
+        assert!(!s51_rows
+            .iter()
+            .find(|r| r.contains("Destination"))
+            .unwrap()
+            .contains("Metric"));
+
+        let s50_rows = render_rows(50, 30, &mut view);
+        assert!(s50_rows
+            .iter()
+            .find(|r| r.contains("Proto"))
+            .unwrap()
+            .contains("Inode"));
+
+        let s49_rows = render_rows(49, 30, &mut view);
+        assert!(!s49_rows
+            .iter()
+            .find(|r| r.contains("Proto"))
+            .unwrap()
+            .contains("Inode"));
+        assert!(s49_rows.join("\n").contains("established"));
+
+        // Narrow & minimum (35 cols): Routes omits Metric; Sockets drops Inode while keeping established + [::1]:51234
+        let nar_rows = render_rows(35, 30, &mut view);
+        let narrow = nar_rows.join("\n");
+        let nar_route_hdr = nar_rows.iter().find(|r| r.contains("Destination")).unwrap();
+        assert!(!nar_route_hdr.contains("Metric"));
+        assert!(!narrow.contains("777"));
+        let nar_sock_hdr = nar_rows.iter().find(|r| r.contains("Proto")).unwrap();
+        assert!(nar_sock_hdr.contains("Endpoints") && !nar_sock_hdr.contains("Inode"));
+        assert!(narrow.contains("established"));
+        assert!(narrow.contains("[::1]:51234"));
     }
 }
