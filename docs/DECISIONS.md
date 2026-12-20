@@ -528,21 +528,23 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 
 **Migration / limits:** JSON schemas (`0.1`) remain unchanged; whitespace padding before `state:` shifted to a unified 36-column `endpoints` field (while `ino:<ino>` remains optional when `inode` is `None`); `#![forbid(unsafe_code)]` and read-only guarantees hold.
 
-## ADR-051 — Truthful per-table partial availability in `sockets_text` (2026-12-20)
+## ADR-051 — Collector truthfulness fixes from live-host audit (2026-12-20)
 
-**Status:** implemented in Task AG-35.
+**Status:** implemented on branch `fix-collector-truthfulness`, pending review.
 
-**Context:** In [`output.rs`](../apps/lidash/src/output.rs), `sockets_text` only checked `report.consolidated_status().is_available()` when `report.sockets` was empty. Because `SocketReport::consolidated_status()` returns `SourceAvailability::Available` whenever *any* of the four tables (`procfs/net/{tcp,tcp6,udp,udp6}`) is available, partial unavailability (for example `PermissionDenied` or `Unsupported` on one table while another succeeds) omitted any per-table unavailability summary line when sockets were present from another table, and emitted `"no sockets observed"` (or `"no sockets retained; report has omissions"`) when zero sockets were returned—masking missing tables behind an empty-result summary contrary to Rule R04 (even though the header still printed status and `{source}: {status} — {reason}` lines). In addition, `routes_text` wrapped its record loop in a redundant `if !report.routes.is_empty()` guard.
+**Context:** A live Linux run plus code audit found four cases where collected data was wrong or a whole table failed: the kernel prints `remote_address` (not `rem_address`) in `/proc/net/tcp6` and `/proc/net/udp6`, so both IPv6 socket tables reported a malformed header; the network-namespace inode came from the procfs symlink's own inode instead of the `net:[...]` link target; bound UDP sockets (kernel state 7) were reported `closed` instead of unconnected; and IPv4 route metrics at or above 2^31, printed by the kernel as signed decimal, failed to parse and dropped the whole IPv4 route table.
 
-**Decision:**
-1. Refactor `sockets_text` in [`output.rs`](../apps/lidash/src/output.rs) to inspect all four socket tables (`TCPv4`, `TCPv6`, `UDPv4`, `UDPv6`) using `SocketRecord::protocol()` and `SocketRecord::family()`:
-   - When all four tables are unavailable, emit `"sockets table unavailable"` (preserving existing CLI expectations alongside per-source reason lines).
-   - When all four tables are available and `dropped_sockets == 0`, emit `"no sockets observed"` only if `report.sockets` is empty (keeping healthy non-empty output concise).
-   - When all four tables are available, `report.sockets` is empty, and `dropped_sockets > 0`, emit `"no sockets retained; report has omissions"`.
-   - When availability is partial, or when all four tables are available with retained sockets and `dropped_sockets > 0` (since `collect_sockets_at` appends tables sequentially into the shared `MAX_NETWORK_SOCKETS` cap), emit per-table diagnostics: `"{label} socket table unavailable"`, `"no {label} sockets observed"`, or `"no {label} sockets retained; report has omissions"` (matching `routes_text`'s per-table diagnostic phrasing).
-2. Remove the redundant `if !report.routes.is_empty()` wrapper in `routes_text`.
-3. Add [`sockets_text_reports_partial_and_empty_tables_truthfully`](../apps/lidash/src/output.rs) covering all-unavailable, all-available empty (`dropped_sockets == 0` and `> 0`), all-available non-empty with omissions, partial with `TCPv6` and `UDPv4` records (`dropped_sockets == 0` and `> 0`), and partial with zero records and omissions; extend [`cli.rs`](../apps/lidash/tests/cli.rs) to assert partial/denied socket-table diagnostics in fixture text output.
+**Decision:** Accept both header spellings, read the namespace inode from the link target, map socket state per protocol with a new `unconnected` state for UDP, and reinterpret the signed route metric bits as `u32`. Fixtures now use the real kernel IPv6 header spelling.
 
-**Alternatives:** Printing only the consolidated status summary hides which specific protocol/address-family table failed or was truncated to zero retained records under `MAX_NETWORK_SOCKETS`; printing `"sockets table unavailable"` when some tables succeeded misrepresents available data.
+**Migration / limits:** Socket JSON gains the `unconnected` state value for bound UDP sockets that previously reported `closed`; schemas stay `0.1`. Read-only and `#![forbid(unsafe_code)]` guarantees hold.
 
-**Migration / limits:** JSON schemas (`0.1`), all-available healthy (`dropped_sockets == 0`), all-available empty, and all-unavailable CLI summaries remain unchanged; partial-availability and non-empty omitted text outputs add per-table diagnostic lines (unlike `routes_text`, healthy non-empty `sockets_text` reports with `dropped_sockets == 0` omit per-table empty lines); `#![forbid(unsafe_code)]` and read-only guarantees hold.
+
+## ADR-052 — Collector truthfulness fixes from live-host audit (2026-12-20)
+
+**Status:** implemented on branch `fix-collector-truthfulness`, pending review.
+
+**Context:** A live Linux run plus code audit found four cases where collected data was wrong or a whole table failed: the kernel prints `remote_address` (not `rem_address`) in `/proc/net/tcp6` and `/proc/net/udp6`, so both IPv6 socket tables reported a malformed header; the network-namespace inode came from the procfs symlink's own inode instead of the `net:[...]` link target; bound UDP sockets (kernel state 7) were reported `closed` instead of unconnected; and IPv4 route metrics at or above 2^31, printed by the kernel as signed decimal, failed to parse and dropped the whole IPv4 route table.
+
+**Decision:** Accept both header spellings, read the namespace inode from the link target, map socket state per protocol with a new `unconnected` state for UDP, and reinterpret the signed route metric bits as `u32`. Fixtures now use the real kernel IPv6 header spelling.
+
+**Migration / limits:** Socket JSON gains the `unconnected` state value for bound UDP sockets that previously reported `closed`; schemas stay `0.1`. Read-only and `#![forbid(unsafe_code)]` guarantees hold.

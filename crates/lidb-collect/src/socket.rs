@@ -283,8 +283,10 @@ fn parse_sockets_internal(
 
     let first_is_header = first_line.starts_with("sl") || first_line.contains("local_address");
     let first_data_line = if first_is_header {
+        // The kernel prints `rem_address` in tcp/udp and `remote_address`
+        // in tcp6/udp6; accept both spellings.
         if !first_line.contains("local_address")
-            || !first_line.contains("rem_address")
+            || !(first_line.contains("rem_address") || first_line.contains("remote_address"))
             || !first_line.contains("st")
         {
             return Err(SourceAvailability::Error(
@@ -335,7 +337,7 @@ fn parse_sockets_internal(
         }
         let st = u8::from_str_radix(cols[3], 16)
             .map_err(|_| SourceAvailability::Error("invalid hex in socket state".into()))?;
-        let state = SocketState::from_linux_state(st);
+        let state = SocketState::from_linux_state_for(protocol, st);
 
         let inode = cols[9]
             .parse::<u64>()
@@ -528,7 +530,7 @@ mod tests {
     #[test]
     fn parse_v6_tcp_sockets_loopback_and_established() {
         let fixture = "\
-  sl  local_address                         rem_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
    0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 23456 1 0000000000000000 100 0 0 10 0\n\
    1: 00000000000000000000000001000000:1F90 00000000000000000000000001000000:0050 01 00000000:00000000 00:00000000 00000000  1000        0 34567 1 0000000000000000 100 0 0 10 0\n\
 ";
@@ -571,7 +573,7 @@ mod tests {
         assert_eq!(s0.local_address(), IpAddr::V4(Ipv4Addr::new(0, 0, 0, 0)));
         assert_eq!(s0.local_port(), 53);
         assert!(s0.remote_address().is_none());
-        assert_eq!(s0.state(), SocketState::Closed);
+        assert_eq!(s0.state(), SocketState::Unconnected);
         assert_eq!(s0.inode(), Some(45678));
     }
 

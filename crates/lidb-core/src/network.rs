@@ -492,6 +492,8 @@ pub enum SocketState {
     TimeWait,
     /// Socket is closed.
     Closed,
+    /// UDP socket is bound but not connected to a peer.
+    Unconnected,
     /// Remote end shut down; waiting for local close.
     CloseWait,
     /// Awaiting ACK of local close.
@@ -524,6 +526,23 @@ impl SocketState {
         }
     }
 
+    /// Converts a Linux kernel socket state for a specific protocol.
+    ///
+    /// UDP reuses the TCP state constants in procfs: state 7 means the
+    /// socket is bound but unconnected, not closed, and state 1 means a
+    /// connected UDP socket. Other TCP-only states are not reported for UDP.
+    #[must_use]
+    pub const fn from_linux_state_for(protocol: SocketProtocol, st: u8) -> Self {
+        match protocol {
+            SocketProtocol::Tcp => Self::from_linux_state(st),
+            SocketProtocol::Udp => match st {
+                1 => Self::Established,
+                7 => Self::Unconnected,
+                _ => Self::Unknown,
+            },
+        }
+    }
+
     /// Stable string representation matching Linux naming.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -535,6 +554,7 @@ impl SocketState {
             Self::FinWait2 => "fin_wait2",
             Self::TimeWait => "time_wait",
             Self::Closed => "closed",
+            Self::Unconnected => "unconnected",
             Self::CloseWait => "close_wait",
             Self::LastAck => "last_ack",
             Self::Listen => "listen",

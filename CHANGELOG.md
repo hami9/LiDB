@@ -4,6 +4,10 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Fixed
+
+- Read IPv6 socket tables with the kernel's real `remote_address` header, report the true network-namespace inode, show bound UDP sockets as `unconnected`, and parse IPv4 route metrics at or above 2^31.
+
 ### Route report integrity
 
 - Preserve live/fixture provenance, schema, source IDs and collector-local batch timing in route JSON; show independent source failure reasons and distinguish failed reads from observed empty tables in text.
