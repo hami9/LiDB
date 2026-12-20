@@ -152,10 +152,8 @@ pub fn routes_text(report: &lidb_collect::RouteReport) -> String {
             let _ = writeln!(out, "{source}: {} — {reason}", status.as_str());
         }
     }
-    if !report.routes.is_empty() {
-        for route in &report.routes {
-            write_route_line(&mut out, route);
-        }
+    for route in &report.routes {
+        write_route_line(&mut out, route);
     }
     for (family, label, status) in [
         (
@@ -246,16 +244,59 @@ pub fn sockets_text(report: &lidb_collect::SocketReport) -> String {
             let _ = writeln!(out, "{source}: {} — {reason}", status.as_str());
         }
     }
-    if !report.sockets.is_empty() {
-        for socket in &report.sockets {
-            write_socket_line(&mut out, socket);
-        }
-    } else if !report.consolidated_status().is_available() {
+    let tables = [
+        (
+            lidb_core::network::SocketProtocol::Tcp,
+            lidb_core::network::AddressFamily::Ipv4,
+            "TCPv4",
+            &report.tcp_v4_status,
+        ),
+        (
+            lidb_core::network::SocketProtocol::Tcp,
+            lidb_core::network::AddressFamily::Ipv6,
+            "TCPv6",
+            &report.tcp_v6_status,
+        ),
+        (
+            lidb_core::network::SocketProtocol::Udp,
+            lidb_core::network::AddressFamily::Ipv4,
+            "UDPv4",
+            &report.udp_v4_status,
+        ),
+        (
+            lidb_core::network::SocketProtocol::Udp,
+            lidb_core::network::AddressFamily::Ipv6,
+            "UDPv6",
+            &report.udp_v6_status,
+        ),
+    ];
+    for socket in &report.sockets {
+        write_socket_line(&mut out, socket);
+    }
+    let any_available = tables.iter().any(|(_, _, _, status)| status.is_available());
+    let all_available = tables.iter().all(|(_, _, _, status)| status.is_available());
+    if !any_available {
         let _ = writeln!(out, "sockets table unavailable");
-    } else if report.dropped_sockets == 0 {
-        let _ = writeln!(out, "no sockets observed");
-    } else {
+    } else if all_available && report.dropped_sockets == 0 {
+        if report.sockets.is_empty() {
+            let _ = writeln!(out, "no sockets observed");
+        }
+    } else if all_available && report.sockets.is_empty() {
         let _ = writeln!(out, "no sockets retained; report has omissions");
+    } else {
+        for (proto, family, label, status) in tables {
+            let has_records = report
+                .sockets
+                .iter()
+                .any(|socket| socket.protocol() == proto && socket.family() == family);
+            if !status.is_available() {
+                let _ = writeln!(out, "{label} socket table unavailable");
+            } else if !has_records && report.dropped_sockets == 0 {
+                let _ = writeln!(out, "no {label} sockets observed");
+            } else if !has_records {
+                let _ = writeln!(out, "no {label} sockets retained; report has omissions");
+            }
+        }
     }
     out
 }
@@ -853,5 +894,158 @@ mod tests {
         let doctor = DoctorReport::from_snapshot(&snap);
         let exported = export_text(&EvidenceExport::new(&snap, doctor, &net, 100, 10));
         assert!(exported.contains(expected_v6));
+    }
+
+    #[test]
+    fn sockets_text_reports_partial_and_empty_tables_truthfully() {
+        use lidb_core::network::{SocketProtocol, SocketRecord, SocketState, SourceAvailability};
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+        let base_report = |tcp4, tcp6, udp4, udp6, sockets, dropped| lidb_collect::SocketReport {
+            schema_version: "0.1",
+            mode: SnapshotMode::Fixture,
+            clock_source: "collector_monotonic",
+            monotonic_ns: 100,
+            collection_duration_ns: 10,
+            tcp_v4_source: "procfs/net/tcp",
+            tcp_v6_source: "procfs/net/tcp6",
+            udp_v4_source: "procfs/net/udp",
+            udp_v6_source: "procfs/net/udp6",
+            tcp_v4_status: tcp4,
+            tcp_v6_status: tcp6,
+            udp_v4_status: udp4,
+            udp_v6_status: udp6,
+            sockets,
+            dropped_sockets: dropped,
+        };
+
+        // All 4 tables unavailable
+        let unavail = sockets_text(&base_report(
+            SourceAvailability::Unsupported("no proc".into()),
+            SourceAvailability::Unsupported("no proc".into()),
+            SourceAvailability::PermissionDenied("denied".into()),
+            SourceAvailability::PermissionDenied("denied".into()),
+            vec![],
+            0,
+        ));
+        assert!(unavail.contains("procfs/net/tcp: unsupported — no proc"));
+        assert!(unavail.contains("sockets table unavailable"));
+        assert!(!unavail.contains("TCPv4 socket table unavailable"));
+        assert!(!unavail.contains("no sockets observed"));
+        assert!(!unavail.contains("no sockets retained"));
+
+        // All 4 tables available and empty (0 dropped vs dropped > 0)
+        let empty = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            vec![],
+            0,
+        ));
+        assert!(empty.contains("no sockets observed"));
+        assert!(!empty.contains("unavailable"));
+
+        let omitted = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            vec![],
+            2,
+        ));
+        assert!(omitted.contains("no sockets retained; report has omissions"));
+        assert!(!omitted.contains("no sockets observed"));
+
+        // All 4 tables available, non-empty, with omissions (e.g., MAX_NETWORK_SOCKETS cap hit)
+        let tcp4_sock = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            80,
+            SocketState::Listen,
+        );
+        let all_avail_dropped = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            vec![tcp4_sock],
+            2,
+        ));
+        assert!(all_avail_dropped.contains("0.0.0.0:80"));
+        assert!(!all_avail_dropped.contains("no TCPv4 sockets retained"));
+        assert!(all_avail_dropped.contains("no TCPv6 sockets retained; report has omissions"));
+        assert!(all_avail_dropped.contains("no UDPv4 sockets retained; report has omissions"));
+        assert!(all_avail_dropped.contains("no UDPv6 sockets retained; report has omissions"));
+        assert!(!all_avail_dropped.contains("no sockets observed"));
+
+        // Partial: tcp_v4 empty, tcp_v6 has IPv6 socket, udp_v4 has IPv4 socket, udp_v6 unsupported
+        let tcp6_sock = SocketRecord::new(
+            SocketProtocol::Tcp,
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            443,
+            SocketState::Listen,
+        );
+        let udp_sock = SocketRecord::new(
+            SocketProtocol::Udp,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            5353,
+            SocketState::Closed,
+        );
+        let partial = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            SourceAvailability::Unsupported("ipv6 disabled".into()),
+            vec![tcp6_sock, udp_sock.clone()],
+            0,
+        ));
+        assert!(partial.contains("[::1]:443"));
+        assert!(partial.contains("127.0.0.1:5353"));
+        assert!(partial.contains("no TCPv4 sockets observed"));
+        assert!(partial.contains("UDPv6 socket table unavailable"));
+        assert!(!partial.contains("no TCPv6 sockets observed"));
+        assert!(!partial.contains("no UDPv4 sockets observed"));
+        assert!(!partial.contains("no UDPv4 sockets retained"));
+        assert!(!partial.contains("TCPv4 socket table unavailable"));
+        assert!(!partial.contains("UDPv4 socket table unavailable"));
+        assert!(!partial.contains("no sockets observed"));
+        assert!(!partial.contains("sockets table unavailable"));
+
+        // Partial with retained UDPv4 record and dropped > 0
+        let partial_nonempty_dropped = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::PermissionDenied("denied".into()),
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            vec![udp_sock],
+            3,
+        ));
+        assert!(partial_nonempty_dropped.contains("127.0.0.1:5353"));
+        assert!(partial_nonempty_dropped.contains("TCPv6 socket table unavailable"));
+        assert!(
+            partial_nonempty_dropped.contains("no TCPv4 sockets retained; report has omissions")
+        );
+        assert!(
+            partial_nonempty_dropped.contains("no UDPv6 sockets retained; report has omissions")
+        );
+        assert!(!partial_nonempty_dropped.contains("no UDPv4 sockets retained"));
+        assert!(!partial_nonempty_dropped.contains("no TCPv4 sockets observed"));
+
+        // Partial with 0 sockets and dropped > 0
+        let partial_dropped = sockets_text(&base_report(
+            SourceAvailability::Available,
+            SourceAvailability::PermissionDenied("denied".into()),
+            SourceAvailability::Available,
+            SourceAvailability::Available,
+            vec![],
+            1,
+        ));
+        assert!(partial_dropped.contains("TCPv6 socket table unavailable"));
+        assert!(partial_dropped.contains("no TCPv4 sockets retained; report has omissions"));
+        assert!(partial_dropped.contains("no UDPv4 sockets retained; report has omissions"));
+        assert!(partial_dropped.contains("no UDPv6 sockets retained; report has omissions"));
+        assert!(!partial_dropped.contains("no TCPv4 sockets observed"));
+        assert!(!partial_dropped.contains("no sockets observed"));
     }
 }
