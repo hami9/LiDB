@@ -480,6 +480,8 @@ fn sockets_command_reads_fixture_sockets() {
     assert!(text.contains("state:established ino:34567"));
     assert!(text.contains("udp  127.0.0.1:53"));
     assert!(text.contains("state:closed ino:23456"));
+    assert!(text.contains("UDPv6 socket table unavailable"));
+    assert!(!text.contains("no sockets observed"));
 }
 
 #[test]
@@ -508,11 +510,15 @@ fn sockets_empty_missing_and_denied_sources_are_distinct() {
     if fs::metadata(&tcp_path).unwrap().uid() != 0 {
         fs::set_permissions(&tcp_path, fs::Permissions::from_mode(0o0)).unwrap();
         let denied = fixture.run(&["sockets", "--json"]);
+        let denied_text = String::from_utf8(fixture.run(&["sockets"]).stdout).unwrap();
         fs::set_permissions(&tcp_path, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(
             json(&denied)["tcp_v4_status"]["status"],
             "permission_denied"
         );
+        assert!(denied_text.contains("TCPv4 socket table unavailable"));
+        assert!(denied_text.contains("no TCPv6 sockets observed"));
+        assert!(!denied_text.contains("no sockets observed"));
     }
 }
 
