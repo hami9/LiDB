@@ -193,21 +193,49 @@ fn write_export_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), i
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "export".to_owned());
-    let temp_path = parent.join(format!(".{file_name}.tmp-{}", std::process::id()));
+    // Unpredictable name + create_new: a pre-planted symlink or file in the
+    // destination directory is never followed or truncated.
+    let mut temp_path = parent.join(format!(".{file_name}.tmp"));
     let result = (|| -> Result<(), io::Error> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        let mut file = None;
+        for attempt in 0..16u32 {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+                ^ ((std::process::id() as u128) << 64)
+                ^ (attempt as u128);
+            temp_path = parent.join(format!(".{file_name}.tmp-{nonce:x}"));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&temp_path) {
+                Ok(opened) => {
+                    file = Some(opened);
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
         }
-        let mut file = options.open(&temp_path)?;
+        let mut file = file.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::AlreadyExists, "export temp file collision")
+        })?;
         file.write_all(bytes)?;
         file.flush()?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temp_path, path)
+        std::fs::rename(&temp_path, path)?;
+        // Sync the directory so the rename itself survives a crash.
+        #[cfg(unix)]
+        if let Ok(dir) = std::fs::File::open(&parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&temp_path);

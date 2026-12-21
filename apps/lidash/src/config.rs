@@ -177,29 +177,11 @@ impl Config {
         let (proc_root, sys_root) = match (proc_root, sys_root) {
             (Some(proc), Some(sys)) => (proc, sys),
             (Some(proc), None) => {
-                let sys = if proc.join("sys").is_dir() {
-                    proc.join("sys")
-                } else if proc
-                    .parent()
-                    .is_some_and(|parent| parent.join("sys").is_dir())
-                {
-                    proc.parent().unwrap().join("sys")
-                } else {
-                    proc.clone()
-                };
+                let sys = derive_sibling(&proc, "sys", "/sys");
                 (proc, sys)
             }
             (None, Some(sys)) => {
-                let proc = if sys.join("proc").is_dir() {
-                    sys.join("proc")
-                } else if sys
-                    .parent()
-                    .is_some_and(|parent| parent.join("proc").is_dir())
-                {
-                    sys.parent().unwrap().join("proc")
-                } else {
-                    sys.clone()
-                };
+                let proc = derive_sibling(&sys, "proc", "/proc");
                 (proc, sys)
             }
             (None, None) => (PathBuf::from("/proc"), PathBuf::from("/sys")),
@@ -232,6 +214,28 @@ impl Config {
             ebpf: false,
         }
     }
+}
+
+/// Derives the missing fixture root inside the fixture. A candidate that
+/// resolves to the live root (for example `--proc-root /proc` deriving
+/// `/sys`, or a fixture symlink pointing at it) is rejected, so a fixture
+/// report never silently contains live data.
+fn derive_sibling(root: &std::path::Path, name: &str, live: &str) -> PathBuf {
+    let candidates = [
+        Some(root.join(name)),
+        root.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(|parent| parent.join(name)),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if candidate.is_dir()
+            && std::fs::canonicalize(&candidate)
+                .is_ok_and(|resolved| resolved != std::path::Path::new(live))
+        {
+            return candidate;
+        }
+    }
+    root.to_path_buf()
 }
 
 fn set_command(current: &mut Option<Command>, command: Command) -> Result<(), String> {
@@ -330,6 +334,12 @@ mod tests {
         )
         .unwrap();
         assert_ne!(proc_only.sys_root, PathBuf::from("/sys"));
+        // Even pointing a fixture root at the live tree must not derive
+        // the other side from live data.
+        let live_proc = parse(&["--proc-root", "/proc", "snapshot"], false).unwrap();
+        assert_ne!(live_proc.sys_root, PathBuf::from("/sys"));
+        let live_sys = parse(&["--sys-root", "/sys", "snapshot"], false).unwrap();
+        assert_ne!(live_sys.proc_root, PathBuf::from("/proc"));
         let live = parse(&["snapshot"], false).unwrap();
         assert_eq!(live.proc_root, PathBuf::from("/proc"));
         assert_eq!(live.sys_root, PathBuf::from("/sys"));

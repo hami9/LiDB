@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Export temp files are unpredictable and never follow planted symlinks; fixture roots never derive live `/proc` or `/sys`; interfaces report unavailable when every interface was dropped.
+
 - Export bundles are written atomically with private permissions, and a bad output path fails before sampling instead of after.
 
 - Paused TUI now keeps collecting samples into history instead of losing them in the mailbox, and pausing before the first sample shows that sample instead of a blank screen.
