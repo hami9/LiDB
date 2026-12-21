@@ -291,8 +291,11 @@ pub fn parse_v4_routes(text: &str) -> Result<ParsedRoutes, SourceAvailability> {
         let flags = u32::from_str_radix(flags_hex, 16)
             .map_err(|_| SourceAvailability::Error("invalid hex in route flags".into()))?;
 
+        // The kernel prints the u32 route priority as signed decimal, so a
+        // metric at or above 2^31 appears negative; reinterpret the bits.
         let metric = cols[6]
-            .parse::<u32>()
+            .parse::<i32>()
+            .map(|value| value as u32)
             .map_err(|_| SourceAvailability::Error("invalid metric in route".into()))?;
 
         let mask_hex = cols[7];
@@ -580,6 +583,19 @@ eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n\
         assert_eq!(subnet_rt.interface(), "eth0");
         assert_eq!(subnet_rt.metric(), Some(100));
         assert_eq!(subnet_rt.flags(), Some(1));
+    }
+
+    #[test]
+    fn parse_v4_route_metric_above_i32_max() {
+        // The kernel prints the u32 priority as signed decimal:
+        // metric 3000000000 appears as -1294967296 in /proc/net/route.
+        let fixture = "\
+Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n\
+eth0\t00000000\t0100000A\t0003\t0\t0\t-1294967296\t00000000\t0\t0\t0\n\
+";
+        let routes = parse_v4_routes(fixture).expect("valid routes");
+        assert_eq!(routes.len(), 1);
+        assert_eq!(routes[0].metric(), Some(3_000_000_000));
     }
 
     #[test]

@@ -437,7 +437,7 @@ fn sockets_command_reads_fixture_sockets() {
    0: 0100007F:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 23456 2 0000000000000000 0\n\
 ";
     let tcp6_fixture = "\
-  sl  local_address                         rem_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n\
    0: 00000000000000000000000001000000:0050 00000000000000000000000001000000:01BB 01 00000000:00000000 00:00000000 00000000     0        0 34567 1 0000000000000000 100 0 0 10 0\n\
 ";
     fs::write(net_dir.join("tcp"), tcp_fixture).unwrap();
@@ -470,6 +470,7 @@ fn sockets_command_reads_fixture_sockets() {
     assert_eq!(sockets[2]["protocol"], "udp");
     assert_eq!(sockets[2]["local_address"], "127.0.0.1");
     assert_eq!(sockets[2]["local_port"], 53);
+    assert_eq!(sockets[2]["state"], "unconnected");
     assert_eq!(sockets[2]["inode"], 23456);
 
     let text = String::from_utf8(fixture.run(&["sockets"]).stdout).unwrap();
@@ -479,7 +480,7 @@ fn sockets_command_reads_fixture_sockets() {
     assert!(text.contains("tcp  [::1]:80 -> [::1]:443"));
     assert!(text.contains("state:established ino:34567"));
     assert!(text.contains("udp  127.0.0.1:53"));
-    assert!(text.contains("state:closed ino:23456"));
+    assert!(text.contains("state:unconnected ino:23456"));
     assert!(text.contains("UDPv6 socket table unavailable"));
     assert!(!text.contains("no sockets observed"));
 }

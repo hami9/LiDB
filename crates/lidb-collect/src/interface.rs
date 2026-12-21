@@ -640,16 +640,10 @@ fn read_attribute_string(
 #[cfg(target_os = "linux")]
 fn detect_namespace(proc_root: &Path) -> Option<NetworkNamespace> {
     use std::fs;
-    #[cfg(target_os = "linux")]
-    use std::os::unix::fs::MetadataExt;
-
     let ns_path = proc_root.join("self/ns/net");
-    if let Ok(meta) = fs::symlink_metadata(&ns_path) {
-        let inode = meta.ino();
-        if inode > 0 {
-            return NetworkNamespace::new("current", Some(inode)).ok();
-        }
-    }
+    // The namespace inode is in the link target (`net:[4026531840]`).
+    // `symlink_metadata` would give the procfs symlink's own inode, which
+    // is not the namespace identity.
     if let Ok(target) = fs::read_link(&ns_path) {
         let lossy = target.to_string_lossy();
         if let Some(rest) = lossy.strip_prefix("net:[") {
@@ -684,6 +678,22 @@ fn io_error_to_availability(err: std::io::Error) -> SourceAvailability {
 mod tests {
     use super::*;
     use lidb_core::network::InterfaceOperState;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detect_namespace_reads_inode_from_link_target() {
+        let root = std::env::temp_dir().join(format!("lidb-ns-test-{}", std::process::id()));
+        let ns_dir = root.join("self/ns");
+        std::fs::create_dir_all(&ns_dir).unwrap();
+        let link = ns_dir.join("net");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink("net:[4026531840]", &link).unwrap();
+
+        let namespace = detect_namespace(&root).expect("namespace detected");
+        assert_eq!(namespace.inode(), Some(4_026_531_840));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn decode_interface_flags_standard_bits() {
