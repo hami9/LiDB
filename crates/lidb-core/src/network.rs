@@ -27,7 +27,10 @@ pub const MAX_INTERFACE_NAME_CHARS: usize = 16;
 pub const MAX_NAMESPACE_NAME_CHARS: usize = 64;
 
 /// Maximum characters accepted for a MAC / hardware address representation.
-pub const MAX_MAC_ADDRESS_CHARS: usize = 32;
+///
+/// Ethernet addresses use 6 octets (17 chars). IPoIB/InfiniBand addresses
+/// use 20 octets, which is 59 colon-separated hex chars.
+pub const MAX_MAC_ADDRESS_CHARS: usize = 59;
 
 /// Maximum characters accepted for human-readable failure explanations.
 pub const MAX_EXPLANATION_CHARS: usize = 512;
@@ -207,9 +210,18 @@ impl InterfaceRecord {
     }
 
     /// Attaches the hardware MAC address.
+    ///
+    /// The address must be colon-separated hex octets, as printed by sysfs:
+    /// 6 octets for Ethernet, up to 20 for IPoIB/InfiniBand.
     pub fn with_mac_address(mut self, mac: impl Into<String>) -> Result<Self, NetworkError> {
         let mac = mac.into();
         validate_string(&mac, "mac_address", MAX_MAC_ADDRESS_CHARS)?;
+        let valid = mac
+            .split(':')
+            .all(|octet| octet.len() == 2 && octet.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if !valid {
+            return Err(NetworkError::InvalidMacAddress);
+        }
         self.mac_address = Some(mac);
         Ok(self)
     }
@@ -1031,6 +1043,8 @@ pub enum NetworkError {
     },
     /// Addresses in the same record belonged to conflicting address families.
     AddressFamilyMismatch,
+    /// A hardware address was not colon-separated hex octets.
+    InvalidMacAddress,
     /// An unavailable source omitted an explanatory reason.
     MissingReason,
 }
@@ -1061,6 +1075,9 @@ impl fmt::Display for NetworkError {
             }
             Self::AddressFamilyMismatch => {
                 f.write_str("addresses in record must belong to the same address family")
+            }
+            Self::InvalidMacAddress => {
+                f.write_str("mac address must be colon-separated hex octets")
             }
             Self::MissingReason => f.write_str("unavailable source requires an explanatory reason"),
         }
@@ -1146,6 +1163,46 @@ mod tests {
 
         // Rejection of control characters in MAC
         assert!(iface.with_mac_address("aa:bb\x1b[31m").is_err());
+    }
+
+    #[test]
+    fn mac_address_accepts_ipoib_and_rejects_invalid() {
+        // IPoIB/InfiniBand hardware addresses are 20 octets (59 chars).
+        let ipoib = "00:00:00:00:fe:80:00:00:00:00:00:00:00:02:c9:03:00:12:34:56";
+        assert_eq!(ipoib.len(), MAX_MAC_ADDRESS_CHARS);
+        let iface = InterfaceRecord::new("ib0", InterfaceOperState::Up)
+            .unwrap()
+            .with_mac_address(ipoib)
+            .unwrap();
+        assert_eq!(iface.mac_address(), Some(ipoib));
+
+        // Uppercase hex octets are fine.
+        assert!(iface.clone().with_mac_address("AA:BB:CC:DD:EE:FF").is_ok());
+
+        // Not colon-separated hex octets.
+        for bad in [
+            "zz:zz",
+            "not-a-mac",
+            "aa:bb:",
+            "a:bb:cc",
+            "aa-bb-cc-dd-ee-ff",
+        ] {
+            assert_eq!(
+                iface.clone().with_mac_address(bad),
+                Err(NetworkError::InvalidMacAddress),
+                "address {bad:?} must be rejected"
+            );
+        }
+
+        // 21 octets is over the length limit, before format checks.
+        let too_long = vec!["aa"; 21].join(":");
+        assert_eq!(
+            iface.with_mac_address(too_long),
+            Err(NetworkError::StringTooLong {
+                field: "mac_address",
+                max: MAX_MAC_ADDRESS_CHARS
+            })
+        );
     }
 
     #[test]

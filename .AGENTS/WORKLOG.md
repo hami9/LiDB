@@ -599,3 +599,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Namespace inode now comes from the `net:[...]` link target, not the procfs symlink inode (live check matches `readlink /proc/self/ns/net`).
 - Bound UDP sockets report the new `unconnected` state instead of `closed`; IPv4 route metrics at or above 2^31 parse from the kernel's signed decimal form.
 - Verified locally on Linux x86_64 with fmt, clippy, workspace tests, doc links and CI Python tests; exact counts recorded in the PR. Known remaining audit findings are listed in ADR-052 follow-ups.
+
+## 2026-12-21 — Per-interface degradation
+
+- Branch: `degrade-bad-interfaces` from `main` (`f9ffc4f`, release `v0.0.39`), targeting patch release `v0.0.40`.
+- One bad interface is dropped and counted in `dropped_interfaces` instead of failing all interface collection; long InfiniBand/IPoIB addresses are read; invalid MAC values are rejected (ADR-053).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass. IPoIB path proven by fixture only; no such hardware here.

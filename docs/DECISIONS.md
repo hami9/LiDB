@@ -548,3 +548,13 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Accept both header spellings, read the namespace inode from the link target, map socket state per protocol with a new `unconnected` state for UDP, and reinterpret the signed route metric bits as `u32`. Fixtures now use the real kernel IPv6 header spelling.
 
 **Migration / limits:** Socket JSON gains the `unconnected` state value for bound UDP sockets that previously reported `closed`; schemas stay `0.1`. Read-only and `#![forbid(unsafe_code)]` guarantees hold.
+
+## ADR-053 — Per-interface degradation and IPoIB addresses (2026-12-20)
+
+**Status:** prepared as a patch on top of `fix-collector-truthfulness`, pending review.
+
+**Context:** One bad interface (invalid name, bad MTU/ifindex/MAC/flags, unreadable attribute, or a fixture symlink escaping the root) failed the whole interface report, and 20-octet IPoIB/InfiniBand hardware addresses (59 chars) exceeded the 32-char MAC limit, so an IPoIB host lost all interface data.
+
+**Decision:** Raise `MAX_MAC_ADDRESS_CHARS` to 59 and validate hardware addresses as colon-separated hex octets. In the interface collector, count each bad entry in `dropped_interfaces` and keep collecting the rest; hidden (`.`-prefixed) and non-UTF8 names count as dropped too. A missing or unreadable `class/net` directory still fails the whole source.
+
+**Migration / limits:** Schemas stay `0.1`; `dropped_interfaces` now also counts invalid or unreadable entries, not only capacity drops. IPoIB support is fixture-proven only; no InfiniBand hardware was available. Read-only and `#![forbid(unsafe_code)]` guarantees hold.
