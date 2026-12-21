@@ -569,3 +569,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** When only one fixture root is given, the other root is derived inside the fixture (sibling `<root>/proc` + `<root>/sys`, or nested); live `/proc` and `/sys` are never mixed into a fixture report. Help text states this.
 
 **Migration / limits:** Explicitly passing both roots is unchanged. A lone root with no derivable sibling reads from itself, so missing sources report typed `unsupported` instead of live values.
+
+
+## ADR-055 — Paused TUI keeps collecting into history (2026-12-21)
+
+**Status:** implemented on branch `fix-paused-history`, pending review.
+
+**Context:** While paused, the TUI never consumed the worker mailbox, so samples collected during a pause were replaced in the mailbox and lost; history replay could not step through them, and pausing before the first sample left the screen blank.
+
+**Decision:** Always consume the mailbox into bounded history; `push_update` pins the viewed sample while paused, and the first sample after an early pause is pinned and shown.
+
+**Migration / limits:** Displayed values still do not change while paused; only retained history grows, bounded as before.
