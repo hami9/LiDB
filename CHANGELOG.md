@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Fixture roots no longer mix with live data: giving only `--sys-root` or only `--proc-root` derives the other root inside the fixture instead of reading live `/proc` or `/sys`.
+
 - Read IPv6 socket tables with the kernel's real `remote_address` header, report the true network-namespace inode, show bound UDP sockets as `unconnected`, and parse IPv4 route metrics at or above 2^31.
 - Accept 20-octet IPoIB/InfiniBand hardware addresses, and skip one bad interface (counted in `dropped_interfaces`) instead of losing the whole interface report.
 

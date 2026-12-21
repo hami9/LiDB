@@ -39,6 +39,8 @@ Options:
   --interval-ms N        Sample interval, 250..60000 milliseconds
   --proc-root PATH       Read a fixture instead of /proc; output is labeled fixture
   --sys-root PATH        Read a fixture instead of /sys; output is labeled fixture
+                         Giving only one root derives the other inside the
+                         fixture; live /proc and /sys are never mixed in
   --no-color             Monochrome output (also the default)
   -h, --help             Print help
   -V, --version          Print version
@@ -89,7 +91,7 @@ impl Config {
         let mut command = None;
         let mut json = false;
         let mut interval = None;
-        let mut proc_root = PathBuf::from("/proc");
+        let mut proc_root: Option<PathBuf> = None;
         let mut sys_root: Option<PathBuf> = None;
         let mut fixture = false;
         let mut output_file: Option<PathBuf> = None;
@@ -134,10 +136,11 @@ impl Config {
                     interval = Some(Duration::from_millis(ms));
                 }
                 Some("--proc-root") => {
-                    proc_root = args.next().ok_or("--proc-root requires a path")?.into();
-                    if proc_root.as_os_str().is_empty() {
+                    let path: PathBuf = args.next().ok_or("--proc-root requires a path")?.into();
+                    if path.as_os_str().is_empty() {
                         return Err("--proc-root requires a nonempty path".into());
                     }
+                    proc_root = Some(path);
                     fixture = true;
                 }
                 Some("--sys-root") => {
@@ -168,17 +171,39 @@ impl Config {
                     .into(),
             );
         }
-        let sys_root = sys_root.unwrap_or_else(|| {
-            if fixture {
-                if proc_root.join("sys").is_dir() {
-                    proc_root.join("sys")
+        // A fixture root never mixes with live data: when only one root is
+        // given, the other is derived inside the fixture (sibling layout
+        // <root>/proc + <root>/sys, or nested), never from live /proc or /sys.
+        let (proc_root, sys_root) = match (proc_root, sys_root) {
+            (Some(proc), Some(sys)) => (proc, sys),
+            (Some(proc), None) => {
+                let sys = if proc.join("sys").is_dir() {
+                    proc.join("sys")
+                } else if proc
+                    .parent()
+                    .is_some_and(|parent| parent.join("sys").is_dir())
+                {
+                    proc.parent().unwrap().join("sys")
                 } else {
-                    proc_root.clone()
-                }
-            } else {
-                PathBuf::from("/sys")
+                    proc.clone()
+                };
+                (proc, sys)
             }
-        });
+            (None, Some(sys)) => {
+                let proc = if sys.join("proc").is_dir() {
+                    sys.join("proc")
+                } else if sys
+                    .parent()
+                    .is_some_and(|parent| parent.join("proc").is_dir())
+                {
+                    sys.parent().unwrap().join("proc")
+                } else {
+                    sys.clone()
+                };
+                (proc, sys)
+            }
+            (None, None) => (PathBuf::from("/proc"), PathBuf::from("/sys")),
+        };
         Ok(Self {
             command,
             json,
@@ -291,5 +316,22 @@ mod tests {
         }
         let fixture = parse(&["--proc-root", "/proc", "snapshot"], false).unwrap();
         assert!(fixture.fixture);
+        // One fixture root must never pull the other side from live data.
+        let sys_only = parse(
+            &["--sys-root", "/nonexistent-fixture/sys", "snapshot"],
+            false,
+        )
+        .unwrap();
+        assert!(sys_only.fixture);
+        assert_ne!(sys_only.proc_root, PathBuf::from("/proc"));
+        let proc_only = parse(
+            &["--proc-root", "/nonexistent-fixture/proc", "snapshot"],
+            false,
+        )
+        .unwrap();
+        assert_ne!(proc_only.sys_root, PathBuf::from("/sys"));
+        let live = parse(&["snapshot"], false).unwrap();
+        assert_eq!(live.proc_root, PathBuf::from("/proc"));
+        assert_eq!(live.sys_root, PathBuf::from("/sys"));
     }
 }
