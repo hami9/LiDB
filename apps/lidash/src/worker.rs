@@ -463,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_view_retains_pending_snapshot_for_immediate_resume() {
+    fn paused_view_consumes_pending_snapshot_into_history() {
         let worker = Worker {
             latest: Arc::new(Mutex::new(Latest {
                 update: Some(Update {
@@ -485,11 +485,10 @@ mod tests {
             paused: true,
             ..Default::default()
         };
+        // Paused views still consume the mailbox into history; the first
+        // sample is pinned and shown instead of being lost or left blank.
         crate::tui::update_from_worker(&mut view, &worker).unwrap();
-        assert!(view.update.is_none());
-        assert!(worker.latest.lock().unwrap().update.is_some());
-        view.paused = false;
-        crate::tui::update_from_worker(&mut view, &worker).unwrap();
+        assert_eq!(view.history.len(), 1);
         let update = view.update.unwrap();
         assert_eq!(update.snapshot.monotonic_ns(), 42);
         assert_eq!(update.skipped_updates, 2);

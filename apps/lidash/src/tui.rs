@@ -506,6 +506,11 @@ impl View {
         } else if had_history && self.update.is_some() {
             let max_offset = self.history.len().saturating_sub(1);
             self.select_history_offset(1.min(max_offset));
+        } else if self.update.is_none() {
+            // Paused before the first sample: pin that first sample instead
+            // of leaving the screen blank forever.
+            let max_offset = self.history.len().saturating_sub(1);
+            self.select_history_offset(max_offset);
         }
     }
 
@@ -3527,14 +3532,13 @@ fn restore_terminal() {
     let _ = execute!(io::stdout(), LeaveAlternateScreen, Show);
 }
 
-/// Fetches the latest collection update from the background worker if not paused.
+/// Fetches the latest collection update from the background worker.
+/// Sampling continues while paused: updates keep entering bounded history and
+/// `push_update` pins the viewed sample, so history replay can step through
+/// samples collected during the pause instead of losing them in the mailbox.
 pub(crate) fn update_from_worker(view: &mut View, worker: &Worker) -> io::Result<()> {
-    // Leave the bounded mailbox untouched while paused so resume shows its latest
-    // snapshot immediately, even when the next sample is a minute away.
-    if !view.paused {
-        if let Some(update) = worker.take_latest()? {
-            view.push_update(update);
-        }
+    if let Some(update) = worker.take_latest()? {
+        view.push_update(update);
     }
     Ok(())
 }
@@ -6530,6 +6534,33 @@ mod tests {
         assert_eq!(
             single.update.as_ref().unwrap().snapshot.monotonic_ns(),
             2_000_000_000
+        );
+
+        // Paused before the first sample: that sample is pinned and shown,
+        // and history keeps growing during the pause without moving the view.
+        let mut early = View {
+            fixture: true,
+            paused: true,
+            ..View::default()
+        };
+        for ns in [1_000_000_000u64, 2_000_000_000, 3_000_000_000] {
+            early.push_update(Update {
+                snapshot: Snapshot::new(ns, 5, SnapshotMode::Fixture),
+                network: None,
+                ebpf: None,
+                collected_at: Instant::now(),
+                skipped_updates: 0,
+            });
+        }
+        assert_eq!(early.history.len(), 3);
+        assert_eq!(
+            early.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            1_000_000_000
+        );
+        early.handle_key(press(KeyCode::Char('}')));
+        assert_eq!(
+            early.update.as_ref().unwrap().snapshot.monotonic_ns(),
+            3_000_000_000
         );
 
         // Ring eviction at MAX_VIEW_HISTORY keeps oldest paused view synchronized with history.front()

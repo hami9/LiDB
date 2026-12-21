@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Paused TUI now keeps collecting samples into history instead of losing them in the mailbox, and pausing before the first sample shows that sample instead of a blank screen.
+
 - Fixture roots no longer mix with live data: giving only `--sys-root` or only `--proc-root` derives the other root inside the fixture instead of reading live `/proc` or `/sys`.
 
 - Read IPv6 socket tables with the kernel's real `remote_address` header, report the true network-namespace inode, show bound UDP sockets as `unconnected`, and parse IPv4 route metrics at or above 2^31.

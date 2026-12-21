@@ -611,3 +611,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-root-provenance` from `main` (`09f9d91`, release `v0.0.40`), targeting patch release `v0.0.41`.
 - `--sys-root` alone no longer mixes live `/proc` into a fixture-labeled report; the missing root is derived inside the fixture (ADR-054).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live run with an empty sys fixture reports typed unsupported proc metrics, no live values.
+
+## 2026-12-21 — Paused TUI history
+
+- Branch: `fix-paused-history` from `main` (`3335643`, release `v0.0.41`), targeting patch release `v0.0.42`.
+- Paused TUI consumes the worker mailbox into bounded history with the viewed sample pinned; early pause pins the first sample (ADR-055).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass.
