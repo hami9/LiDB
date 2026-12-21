@@ -605,3 +605,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `degrade-bad-interfaces` from `main` (`f9ffc4f`, release `v0.0.39`), targeting patch release `v0.0.40`.
 - One bad interface is dropped and counted in `dropped_interfaces` instead of failing all interface collection; long InfiniBand/IPoIB addresses are read; invalid MAC values are rejected (ADR-053).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass. IPoIB path proven by fixture only; no such hardware here.
+
+## 2026-12-21 — Fixture root provenance
+
+- Branch: `fix-root-provenance` from `main` (`09f9d91`, release `v0.0.40`), targeting patch release `v0.0.41`.
+- `--sys-root` alone no longer mixes live `/proc` into a fixture-labeled report; the missing root is derived inside the fixture (ADR-054).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live run with an empty sys fixture reports typed unsupported proc metrics, no live values.

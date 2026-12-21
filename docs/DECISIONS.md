@@ -558,3 +558,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Raise `MAX_MAC_ADDRESS_CHARS` to 59 and validate hardware addresses as colon-separated hex octets. In the interface collector, count each bad entry in `dropped_interfaces` and keep collecting the rest; hidden (`.`-prefixed) and non-UTF8 names count as dropped too. A missing or unreadable `class/net` directory still fails the whole source.
 
 **Migration / limits:** Schemas stay `0.1`; `dropped_interfaces` now also counts invalid or unreadable entries, not only capacity drops. IPoIB support is fixture-proven only; no InfiniBand hardware was available. Read-only and `#![forbid(unsafe_code)]` guarantees hold.
+
+
+## ADR-054 — Fixture roots never mix with live data (2026-12-21)
+
+**Status:** implemented on branch `fix-root-provenance`, pending review.
+
+**Context:** Giving only `--sys-root` labeled the report `fixture` while proc data still came from live `/proc`, so a fixture report silently contained live host data.
+
+**Decision:** When only one fixture root is given, the other root is derived inside the fixture (sibling `<root>/proc` + `<root>/sys`, or nested); live `/proc` and `/sys` are never mixed into a fixture report. Help text states this.
+
+**Migration / limits:** Explicitly passing both roots is unchanged. A lone root with no derivable sibling reads from itself, so missing sources report typed `unsupported` instead of live values.
