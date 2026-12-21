@@ -580,3 +580,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Always consume the mailbox into bounded history; `push_update` pins the viewed sample while paused, and the first sample after an early pause is pinned and shown.
 
 **Migration / limits:** Displayed values still do not change while paused; only retained history grows, bounded as before.
+
+
+## ADR-056 — Atomic private export bundles (2026-12-21)
+
+**Status:** implemented on branch `fix-export-safety`, pending review.
+
+**Context:** Export truncated the destination in place with umask permissions, so a failure destroyed the previous bundle and socket/route metadata could be world-readable; a bad output path was only found after sampling and sleeping.
+
+**Decision:** Preflight the destination before sampling, write a `0600` temp file in the same directory, flush and sync, then rename over the destination.
+
+**Migration / limits:** Bundle contents and format are unchanged; only file replacement and permissions change.

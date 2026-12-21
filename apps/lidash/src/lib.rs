@@ -114,6 +114,10 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             }
         }
         Command::Export => {
+            // Fail fast on a bad output path instead of after sampling.
+            if let Some(ref path) = config.output_file {
+                preflight_export_path(path)?;
+            }
             let mut collector = collector(&config);
             let _ = collector.sample();
             thread::sleep(config.interval);
@@ -134,15 +138,14 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             );
 
             if let Some(ref path) = config.output_file {
-                let file = std::fs::File::create(path)?;
-                let mut writer = std::io::BufWriter::new(file);
-                if config.json {
-                    serde_json::to_writer(&mut writer, &export)?;
-                    writer.write_all(b"\n")?;
+                let bytes = if config.json {
+                    let mut bytes = serde_json::to_vec(&export)?;
+                    bytes.push(b'\n');
+                    bytes
                 } else {
-                    writer.write_all(output::export_text(&export).as_bytes())?;
-                }
-                writer.flush()?;
+                    output::export_text(&export).into_bytes()
+                };
+                write_export_atomically(path, &bytes)?;
                 writeln!(output, "Exported diagnostic evidence to {}", path.display())?;
             } else if config.json {
                 serde_json::to_writer(&mut output, &export)?;
@@ -154,4 +157,87 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
         }
     }
     Ok(0)
+}
+
+/// Checks the export destination before any sampling work happens.
+fn preflight_export_path(path: &std::path::Path) -> Result<(), io::Error> {
+    if path.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "export output path is a directory",
+        ));
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if let Some(parent) = parent {
+        if !parent.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "export output directory does not exist",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Writes the export bundle atomically: a private temp file in the same
+/// directory, flushed and synced, then renamed over the destination. A
+/// failure never truncates a previous bundle, and the bundle (which holds
+/// socket and route metadata) is not world-readable.
+fn write_export_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), io::Error> {
+    preflight_export_path(path)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| std::path::PathBuf::from("."), |p| p.to_path_buf());
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
+    let temp_path = parent.join(format!(".{file_name}.tmp-{}", std::process::id()));
+    let result = (|| -> Result<(), io::Error> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp_path)?;
+        file.write_all(bytes)?;
+        file.flush()?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp_path, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp_path);
+    }
+    result
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+
+    #[test]
+    fn export_write_is_atomic_private_and_preflighted() {
+        let dir = std::env::temp_dir().join(format!("lidb-export-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bundle.txt");
+        std::fs::write(&path, b"previous").unwrap();
+        write_export_atomically(&path, b"new bundle").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new bundle");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // No temp file is left behind.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // Bad destinations fail in preflight, before sampling.
+        assert!(preflight_export_path(&dir).is_err());
+        assert!(preflight_export_path(&dir.join("missing/bundle.txt")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

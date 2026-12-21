@@ -617,3 +617,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-paused-history` from `main` (`3335643`, release `v0.0.41`), targeting patch release `v0.0.42`.
 - Paused TUI consumes the worker mailbox into bounded history with the viewed sample pinned; early pause pins the first sample (ADR-055).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 181 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass.
+
+## 2026-12-21 — Export safety
+
+- Branch: `fix-export-safety` from `main` (`ca9075d`, release `v0.0.42`), targeting patch release `v0.0.43`.
+- Export preflights its destination, writes a private temp file, syncs, and renames atomically (ADR-056).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 182 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live export is `0600` and a bad path with a 60s interval fails in milliseconds with exit 2.
