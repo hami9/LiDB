@@ -8,7 +8,7 @@
 #[cfg(any(test, target_os = "linux"))]
 use lidb_core::network::MAX_INTERFACE_NAME_CHARS;
 #[cfg(target_os = "linux")]
-use lidb_core::network::{InterfaceOperState, MAX_MAC_ADDRESS_CHARS, MAX_NETWORK_INTERFACES};
+use lidb_core::network::{InterfaceOperState, MAX_NETWORK_INTERFACES};
 use lidb_core::network::{
     InterfaceRecord, NetworkError, NetworkNamespace, NetworkReport, SourceAvailability,
 };
@@ -131,7 +131,8 @@ pub struct InterfaceReport {
     pub namespace: Option<NetworkNamespace>,
     /// Parsed interface records, bounded by [`MAX_NETWORK_INTERFACES`].
     pub interfaces: Vec<InterfaceRecord>,
-    /// Number of valid interface entries dropped because [`MAX_NETWORK_INTERFACES`] capacity was reached.
+    /// Interface entries dropped: invalid or unreadable entries, plus valid
+    /// entries past the [`MAX_NETWORK_INTERFACES`] capacity.
     pub dropped_interfaces: u64,
 }
 
@@ -322,27 +323,33 @@ fn linux_collect_interfaces(
         }
     };
 
+    // One bad interface must not lose the whole report: count it as
+    // dropped and keep collecting the rest. Only a missing or unreadable
+    // class/net directory fails the whole source (handled above).
     let mut iface_names = Vec::new();
+    let mut dropped_interfaces = 0u64;
     for entry in dir_entries {
         let entry = match entry {
             Ok(e) => e,
-            Err(_) => continue, // Ignore individual transient directory read failures
+            Err(_) => {
+                dropped_interfaces = dropped_interfaces.saturating_add(1);
+                continue;
+            }
         };
         let file_name = entry.file_name();
         let name_str = match file_name.to_str() {
             Some(s) => s,
-            None => continue,
+            None => {
+                dropped_interfaces = dropped_interfaces.saturating_add(1);
+                continue;
+            }
         };
-        if name_str.starts_with('.') {
+        if name_str == "." || name_str == ".." {
             continue;
         }
-        if let Err(status) = validate_interface_name(name_str) {
-            return InterfaceReport {
-                status,
-                namespace,
-                collection_duration_ns: crate::duration_ns(began.elapsed()),
-                ..InterfaceReport::new(mode, monotonic_ns)
-            };
+        if name_str.starts_with('.') || validate_interface_name(name_str).is_err() {
+            dropped_interfaces = dropped_interfaces.saturating_add(1);
+            continue;
         }
         iface_names.push(name_str.to_string());
     }
@@ -351,19 +358,14 @@ fn linux_collect_interfaces(
     iface_names.sort();
 
     let mut interfaces = Vec::new();
-    let mut dropped_interfaces = 0u64;
 
     for name in iface_names {
         let iface_path = class_net.join(&name);
 
         // Path and symlink security validation
-        if let Err(status) = validate_iface_path(&iface_path, sys_root, mode) {
-            return InterfaceReport {
-                status,
-                namespace,
-                collection_duration_ns: crate::duration_ns(began.elapsed()),
-                ..InterfaceReport::new(mode, monotonic_ns)
-            };
+        if validate_iface_path(&iface_path, sys_root, mode).is_err() {
+            dropped_interfaces = dropped_interfaces.saturating_add(1);
+            continue;
         }
 
         match read_interface_record(&iface_path, &name, mode) {
@@ -375,16 +377,11 @@ fn linux_collect_interfaces(
                 }
             }
             Ok(None) => {
-                // Interface disappeared during collection; handle gracefully without aborting
+                // Interface disappeared during collection; not an error.
                 continue;
             }
-            Err(status) => {
-                return InterfaceReport {
-                    status,
-                    namespace,
-                    collection_duration_ns: crate::duration_ns(began.elapsed()),
-                    ..InterfaceReport::new(mode, monotonic_ns)
-                };
+            Err(_) => {
+                dropped_interfaces = dropped_interfaces.saturating_add(1);
             }
         }
     }
@@ -537,16 +534,9 @@ fn read_interface_record(
         Ok(Some(text)) => {
             let trimmed = text.trim();
             if !trimmed.is_empty() {
-                if trimmed.len() <= MAX_MAC_ADDRESS_CHARS && !trimmed.chars().any(char::is_control)
-                {
-                    record = record
-                        .with_mac_address(trimmed)
-                        .map_err(|e| SourceAvailability::Error(e.to_string()))?;
-                } else {
-                    return Err(SourceAvailability::Error(
-                        "invalid mac address in sysfs".into(),
-                    ));
-                }
+                record = record
+                    .with_mac_address(trimmed)
+                    .map_err(|e| SourceAvailability::Error(e.to_string()))?;
             }
         }
         Ok(None) => {}
@@ -803,6 +793,107 @@ mod tests {
             report_src.populate_into(&mut target_ns),
             Err(NetworkError::ReportContextMismatch)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    fn write_fixture_interface(class_net: &Path, name: &str, mtu: &str, address: &str) {
+        let dir = class_net.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("operstate"), "up\n").unwrap();
+        std::fs::write(dir.join("ifindex"), "2\n").unwrap();
+        std::fs::write(dir.join("mtu"), mtu).unwrap();
+        std::fs::write(dir.join("address"), address).unwrap();
+        std::fs::write(dir.join("flags"), "0x1003\n").unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fixture_root(label: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("lidb-iface-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sys/class/net")).unwrap();
+        root
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collect_interfaces_skips_one_bad_interface() {
+        let root = fixture_root("bad-mtu");
+        let class_net = root.join("sys/class/net");
+        write_fixture_interface(&class_net, "eth0", "1500\n", "52:54:00:12:34:56\n");
+        write_fixture_interface(&class_net, "eth1", "not-a-number\n", "52:54:00:12:34:57\n");
+        // IPoIB interfaces carry a 20-octet hardware address.
+        let ipoib = "00:00:00:00:fe:80:00:00:00:00:00:00:00:02:c9:03:00:12:34:56";
+        write_fixture_interface(&class_net, "ib0", "2044\n", &format!("{ipoib}\n"));
+
+        let report = collect_interfaces(&root, &root.join("sys"), SnapshotMode::Fixture);
+
+        assert_eq!(report.status, SourceAvailability::Available);
+        let names: Vec<&str> = report.interfaces.iter().map(|i| i.name()).collect();
+        assert_eq!(names, vec!["eth0", "ib0"]);
+        assert_eq!(report.interfaces[1].mac_address(), Some(ipoib));
+        assert_eq!(report.dropped_interfaces, 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collect_interfaces_skips_bad_mac_address() {
+        let root = fixture_root("bad-mac");
+        let class_net = root.join("sys/class/net");
+        write_fixture_interface(&class_net, "eth0", "1500\n", "52:54:00:12:34:56\n");
+        write_fixture_interface(&class_net, "eth1", "1500\n", "not-a-mac\n");
+
+        let report = collect_interfaces(&root, &root.join("sys"), SnapshotMode::Fixture);
+
+        assert_eq!(report.status, SourceAvailability::Available);
+        assert_eq!(report.interfaces.len(), 1);
+        assert_eq!(report.interfaces[0].name(), "eth0");
+        assert_eq!(report.dropped_interfaces, 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collect_interfaces_counts_hidden_and_non_utf8_names() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let root = fixture_root("hidden");
+        let class_net = root.join("sys/class/net");
+        write_fixture_interface(&class_net, "eth0", "1500\n", "52:54:00:12:34:56\n");
+        std::fs::create_dir_all(class_net.join(".hidden")).unwrap();
+        let non_utf8 = std::ffi::OsStr::from_bytes(b"bad\xffname");
+        std::fs::create_dir_all(class_net.join(non_utf8)).unwrap();
+
+        let report = collect_interfaces(&root, &root.join("sys"), SnapshotMode::Fixture);
+
+        assert_eq!(report.status, SourceAvailability::Available);
+        assert_eq!(report.interfaces.len(), 1);
+        assert_eq!(report.interfaces[0].name(), "eth0");
+        assert_eq!(report.dropped_interfaces, 2);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collect_interfaces_skips_fixture_symlink_escape() {
+        let root = fixture_root("symlink");
+        let class_net = root.join("sys/class/net");
+        write_fixture_interface(&class_net, "eth0", "1500\n", "52:54:00:12:34:56\n");
+        let outside = root.join("outside");
+        write_fixture_interface(&root, "outside", "1500\n", "52:54:00:12:34:57\n");
+        std::os::unix::fs::symlink(&outside, class_net.join("evil0")).unwrap();
+
+        let report = collect_interfaces(&root, &root.join("sys"), SnapshotMode::Fixture);
+
+        assert_eq!(report.status, SourceAvailability::Available);
+        assert_eq!(report.interfaces.len(), 1);
+        assert_eq!(report.interfaces[0].name(), "eth0");
+        assert_eq!(report.dropped_interfaces, 1);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
