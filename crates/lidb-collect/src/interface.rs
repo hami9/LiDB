@@ -386,8 +386,16 @@ fn linux_collect_interfaces(
         }
     }
 
+    // Everything dropped is a collection failure, not an empty success.
+    let status = if interfaces.is_empty() && dropped_interfaces > 0 {
+        SourceAvailability::TemporarilyUnavailable(
+            "all network interfaces failed collection".to_owned(),
+        )
+    } else {
+        SourceAvailability::Available
+    };
     InterfaceReport {
-        status: SourceAvailability::Available,
+        status,
         namespace,
         interfaces,
         dropped_interfaces,

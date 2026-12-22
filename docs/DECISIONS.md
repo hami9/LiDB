@@ -591,3 +591,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Preflight the destination before sampling, write a `0600` temp file in the same directory, flush and sync, then rename over the destination.
 
 **Migration / limits:** Bundle contents and format are unchanged; only file replacement and permissions change.
+
+
+## ADR-057 — Review fixes for export, fixture, interfaces (2026-12-21)
+
+**Status:** implemented on branch `fix-review-findings`, pending review.
+
+**Context:** Review of the previous five slices found: the export temp name was predictable and followed symlinks, defeating atomicity and `0600`; `--proc-root /proc` alone still derived live `/sys` into a fixture report; and interfaces reported `Available` even when every interface was dropped.
+
+**Decision:** Export uses an unpredictable `create_new` temp file and syncs the directory after rename. Fixture derivation rejects candidates resolving to live `/proc` or `/sys`. All-interfaces-dropped reports `temporarily_unavailable` with the drop count.
+
+**Migration / limits:** No format changes; only failure behavior becomes truthful.

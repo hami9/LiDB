@@ -623,3 +623,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-export-safety` from `main` (`ca9075d`, release `v0.0.42`), targeting patch release `v0.0.43`.
 - Export preflights its destination, writes a private temp file, syncs, and renames atomically (ADR-056).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 182 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live export is `0600` and a bad path with a 60s interval fails in milliseconds with exit 2.
+
+## 2026-12-21 — Review findings
+
+- Branch: `fix-review-findings` from `main` (`6869611`, release `v0.0.43`), targeting patch release `v0.0.44`.
+- Fixed export temp symlink following, fixture derivation resolving to live roots, and all-dropped interfaces reporting Available (ADR-057).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 182 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live fixture with only a bad interface reports temporarily_unavailable, planted symlink target untouched by export.
