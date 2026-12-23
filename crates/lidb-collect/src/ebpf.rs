@@ -159,8 +159,17 @@ impl EbpfCollector {
             return report;
         }
 
-        // Live probe verification
-        let availability = probe_ebpf_support(&self.sys_root);
+        // Live path: there is no BPF loader yet, only a capability probe.
+        // Reporting Available would claim events are being captured when
+        // none are, so a passing probe still reports unsupported until a
+        // real loader lands.
+        let availability = match probe_ebpf_support(&self.sys_root) {
+            SourceAvailability::Available => SourceAvailability::unsupported(
+                "live eBPF loader is not implemented yet; capability probe passed but no events are captured",
+            )
+            .unwrap_or(SourceAvailability::Available),
+            other => other,
+        };
         report.set_status(availability);
         report.set_collection_duration_ns(start.elapsed().as_nanos() as u64);
         report
@@ -237,6 +246,22 @@ mod tests {
         let report2 = collector.collect(3_000);
         assert!(report2.status().is_available());
         assert_eq!(report2.events().len(), 0);
+    }
+
+    #[test]
+    fn live_collect_never_claims_available_without_loader() {
+        // Even with BTF present and privilege, no loader means no events:
+        // the report must not claim Available.
+        let dir = std::env::temp_dir().join(format!("lidb-ebpf-live-{}", std::process::id()));
+        let btf = dir.join("kernel/btf");
+        std::fs::create_dir_all(&btf).unwrap();
+        std::fs::write(btf.join("vmlinux"), b"").unwrap();
+        let mut collector = EbpfCollector::new(SnapshotMode::Live, &dir);
+        collector.set_enabled(true);
+        let report = collector.collect(1_000);
+        assert!(!report.status().is_available());
+        assert_eq!(report.events().len(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
