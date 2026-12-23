@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Live eBPF no longer claims `available` with zero events: until a real loader exists it reports `unsupported` with the reason.
+
 - Export temp files are unpredictable and never follow planted symlinks; fixture roots never derive live `/proc` or `/sys`; interfaces report unavailable when every interface was dropped.
 
 - Export bundles are written atomically with private permissions, and a bad output path fails before sampling instead of after.

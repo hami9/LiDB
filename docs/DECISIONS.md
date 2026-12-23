@@ -602,3 +602,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Export uses an unpredictable `create_new` temp file and syncs the directory after rename. Fixture derivation rejects candidates resolving to live `/proc` or `/sys`. All-interfaces-dropped reports `temporarily_unavailable` with the drop count.
 
 **Migration / limits:** No format changes; only failure behavior becomes truthful.
+
+
+## ADR-058 — Live eBPF reports unsupported until a loader exists (2026-12-23)
+
+**Status:** implemented on branch `fix-ebpf-truthfulness`, pending review.
+
+**Context:** The live eBPF path only probed BTF and privilege, then reported `Available` with zero events forever. No BPF loader exists yet, so that claimed capture that never happens.
+
+**Decision:** A passing capability probe now reports `unsupported` with the reason that the live loader is not implemented yet. Missing BTF and missing privilege keep their typed reasons; mock/fixture events are unchanged.
+
+**Migration / limits:** When a real loader lands, this status becomes `Available` only while programs are actually attached.
