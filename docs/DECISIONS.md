@@ -646,3 +646,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Every data command exits 1 when nothing usable was collected (all its sources unavailable) and 0 when at least one source is available, degraded included. Export exits 1 only when both the snapshot and network parts are unusable.
 
 **Migration / limits:** Scripts checking `$?` now see failures they previously missed; output content is unchanged.
+
+
+## ADR-062 — Route and socket caps are shared fairly (2026-12-25)
+
+**Status:** implemented on branch `fix-cap-starvation`, pending review.
+
+**Context:** Tables merged in fixed order, so a full IPv4 route table filled the 1024 cap and the IPv6 default route was dropped; a full TCP IPv4 table likewise starved the other socket tables.
+
+**Decision:** Route families and socket tables merge round-robin into the shared cap. Every available source keeps a fair share; dropped counts still report the overflow.
+
+**Migration / limits:** Record order interleaves sources instead of grouping by family/table.

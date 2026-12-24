@@ -459,17 +459,30 @@ pub(crate) fn collect_sockets_at(
         Err(state) => metric_state_to_availability(state),
     };
 
+    // Merge round-robin so a full TCP IPv4 table cannot starve the other
+    // tables out of the cap.
+    let mut tables: Vec<std::vec::IntoIter<SocketRecord>> = Vec::new();
     for parsed in [tcp_v4_parsed, tcp_v6_parsed, udp_v4_parsed, udp_v6_parsed]
         .into_iter()
         .flatten()
     {
         dropped_sockets = dropped_sockets.saturating_add(parsed.dropped_sockets);
-        for record in parsed.sockets {
-            if sockets.len() < MAX_NETWORK_SOCKETS {
-                sockets.push(record);
-            } else {
-                dropped_sockets = dropped_sockets.saturating_add(1);
+        tables.push(parsed.sockets.into_iter());
+    }
+    loop {
+        let mut progressed = false;
+        for table in &mut tables {
+            if let Some(record) = table.next() {
+                progressed = true;
+                if sockets.len() < MAX_NETWORK_SOCKETS {
+                    sockets.push(record);
+                } else {
+                    dropped_sockets = dropped_sockets.saturating_add(1);
+                }
             }
+        }
+        if !progressed {
+            break;
         }
     }
 

@@ -653,3 +653,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-exit-codes` from `main` (`57be985`, release `v0.0.47`), targeting patch release `v0.0.48`.
 - Every data command now exits 1 when nothing usable was collected (ADR-061).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 183 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live empty-fixture run changed snapshot/routes/interfaces/sockets/network/ebpf from exit 0 to 1, live host commands still exit 0 (ebpf 1, honestly unsupported).
+
+## 2026-12-25 — Cap starvation
+
+- Branch: `fix-cap-starvation` from `main` (`f5fe8c6`, release `v0.0.48`), targeting patch release `v0.0.49`.
+- Route families and socket tables merge round-robin into their shared caps (ADR-062).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 184 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; new fixture test proves the IPv6 default route survives a full 1024-entry IPv4 table with dropped=1.

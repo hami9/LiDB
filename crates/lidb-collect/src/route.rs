@@ -489,21 +489,16 @@ pub(crate) fn collect_routes_at(
     monotonic_ns: u64,
     began: Instant,
 ) -> RouteReport {
-    let mut routes = Vec::new();
+    // Parse both families first, then merge round-robin so a full IPv4
+    // table cannot starve IPv6 (including its default route) out of the cap.
+    let mut families: Vec<std::vec::IntoIter<RouteRecord>> = Vec::new();
     let mut dropped_routes = 0u64;
 
-    // IPv4 routes collection
     let v4_status = match read::source(proc_root, "net/route", mode) {
         Ok(text) => match parse_v4_routes(&text) {
-            Ok(v4_parsed) => {
-                dropped_routes = dropped_routes.saturating_add(v4_parsed.dropped_routes);
-                for record in v4_parsed.routes {
-                    if routes.len() < MAX_NETWORK_ROUTES {
-                        routes.push(record);
-                    } else {
-                        dropped_routes = dropped_routes.saturating_add(1);
-                    }
-                }
+            Ok(parsed) => {
+                dropped_routes = dropped_routes.saturating_add(parsed.dropped_routes);
+                families.push(parsed.routes.into_iter());
                 SourceAvailability::Available
             }
             Err(status) => status,
@@ -511,24 +506,35 @@ pub(crate) fn collect_routes_at(
         Err(state) => metric_state_to_availability(state),
     };
 
-    // IPv6 routes collection
     let v6_status = match read::source(proc_root, "net/ipv6_route", mode) {
         Ok(text) => match parse_v6_routes(&text) {
-            Ok(v6_parsed) => {
-                dropped_routes = dropped_routes.saturating_add(v6_parsed.dropped_routes);
-                for record in v6_parsed.routes {
-                    if routes.len() < MAX_NETWORK_ROUTES {
-                        routes.push(record);
-                    } else {
-                        dropped_routes = dropped_routes.saturating_add(1);
-                    }
-                }
+            Ok(parsed) => {
+                dropped_routes = dropped_routes.saturating_add(parsed.dropped_routes);
+                families.push(parsed.routes.into_iter());
                 SourceAvailability::Available
             }
             Err(status) => status,
         },
         Err(state) => metric_state_to_availability(state),
     };
+
+    let mut routes = Vec::new();
+    loop {
+        let mut progressed = false;
+        for family in &mut families {
+            if let Some(record) = family.next() {
+                progressed = true;
+                if routes.len() < MAX_NETWORK_ROUTES {
+                    routes.push(record);
+                } else {
+                    dropped_routes = dropped_routes.saturating_add(1);
+                }
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
 
     RouteReport {
         v4_status,
@@ -840,6 +846,42 @@ eth0\t0001A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n\
         assert_eq!(target.routes_status().as_str(), "disabled");
         assert_eq!(target.dropped_routes(), 0);
     }
+
+    #[test]
+    fn full_v4_table_does_not_starve_v6_default_route() {
+        let root = std::env::temp_dir().join(format!("lidb-route-cap-{}", std::process::id()));
+        let net = root.join("net");
+        std::fs::create_dir_all(&net).unwrap();
+        let mut v4 = String::from(
+            "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n",
+        );
+        for i in 0..MAX_NETWORK_ROUTES {
+            // Distinct /32 destinations 10.<hi>.<lo>.1 in little-endian hex.
+            v4.push_str(&format!(
+                "eth0\t{:02X}{:02X}0A01\t00000000\t0001\t0\t0\t100\tFFFFFFFF\t0\t0\t0\n",
+                i % 256,
+                i / 256
+            ));
+        }
+        std::fs::write(net.join("route"), v4).unwrap();
+        std::fs::write(
+            net.join("ipv6_route"),
+            "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000400 00000000 00000000 00000003 eth0\n",
+        )
+        .unwrap();
+        let report = collect_routes_at(&root, SnapshotMode::Fixture, 0, Instant::now());
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(report.routes.len(), MAX_NETWORK_ROUTES);
+        assert!(
+            report
+                .routes
+                .iter()
+                .any(|r| r.family() == AddressFamily::Ipv6 && r.prefix_len() == 0),
+            "IPv6 default route must survive a full IPv4 table"
+        );
+        assert_eq!(report.dropped_routes, 1);
+    }
+
     #[test]
     fn parse_v6_routes_source_specific_sadr_variants() {
         let fixture = "\
