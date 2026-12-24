@@ -8,9 +8,9 @@ Every official GitHub release publishes standalone binaries and a cryptographic 
 
 | Asset Name | Target Architecture | Description |
 | --- | --- | --- |
-| `lidb-x86_64` | `x86_64` / `amd64` | Standalone Linux 64-bit executable |
-| `lidb-aarch64` | `aarch64` / `arm64` | Standalone Linux ARM 64-bit executable |
-| `SHA256SUMS.txt` | All architectures | Cryptographic SHA-256 verification hashes |
+| `lidb-v<version>-linux-x86_64.tar.gz` | `x86_64` / `amd64` | Archive with `bin/lidash`, LICENSE, README |
+| `lidb-v<version>-linux-aarch64.tar.gz` | `aarch64` / `arm64` | Archive with `bin/lidash`, LICENSE, README |
+| `*.tar.gz.sha256` | Per archive | Cryptographic SHA-256 verification hash |
 
 ## Quick installation
 
@@ -40,21 +40,22 @@ To verify and install release binaries manually:
 
 1. Download the release binary for your architecture and the checksum manifest:
    ```bash
-   TAG="v0.0.6"
+   TAG="v0.0.45"
    ARCH="x86_64" # or "aarch64"
-   curl -fsSL -O "https://github.com/hami9/LiDB/releases/download/${TAG}/lidb-${ARCH}"
-   curl -fsSL -O "https://github.com/hami9/LiDB/releases/download/${TAG}/SHA256SUMS.txt"
+   PACKAGE="lidb-${TAG}-linux-${ARCH}"
+   curl -fsSL -O "https://github.com/hami9/LiDB/releases/download/${TAG}/${PACKAGE}.tar.gz"
+   curl -fsSL -O "https://github.com/hami9/LiDB/releases/download/${TAG}/${PACKAGE}.tar.gz.sha256"
    ```
 
 2. Verify the SHA-256 checksum:
    ```bash
-   grep "lidb-${ARCH}" SHA256SUMS.txt | sha256sum -c -
+   sha256sum -c "${PACKAGE}.tar.gz.sha256"
    ```
 
 3. Make the binary executable and move it to your system PATH:
    ```bash
-   chmod +x "lidb-${ARCH}"
-   sudo mv "lidb-${ARCH}" /usr/local/bin/lidash
+   tar -xzf "${PACKAGE}.tar.gz"
+   sudo install -m 0755 "${PACKAGE}/bin/lidash" /usr/local/bin/lidash
    ```
 
 4. Verify installation:

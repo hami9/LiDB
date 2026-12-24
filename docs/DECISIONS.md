@@ -624,3 +624,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** `--ebpf` is accepted only by `ebpf` and `tui`; `--interval-ms` only by `snapshot`, `doctor`, `export`, and `tui`. Other combinations fail with exit 2 and a clear message. Help lists the supported commands.
 
 **Migration / limits:** Previously ignored flag combinations now error instead of running.
+
+
+## ADR-060 — Installer downloads the real release archives (2026-12-24)
+
+**Status:** implemented on branch `fix-installer-assets`, pending review.
+
+**Context:** The installer requested `lidb-x86_64` and `SHA256SUMS.txt`, which no release publishes, so installation failed with 404. Releases publish `lidb-v<version>-linux-<arch>.tar.gz` with a per-archive `.sha256`. The script also ended with a stray `EOF` token that errored after a successful install.
+
+**Decision:** The installer builds the real archive name from the tag, verifies the per-archive checksum, extracts `bin/lidash`, and installs it. PACKAGING.md documents the real assets.
+
+**Migration / limits:** Same install locations and options; only the downloaded asset changes.

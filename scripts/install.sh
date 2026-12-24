@@ -84,10 +84,10 @@ esac
 ARCH="$(uname -m)"
 case "$ARCH" in
     x86_64|amd64)
-        ASSET_NAME="lidb-x86_64"
+        ARCH_NAME="x86_64"
         ;;
     aarch64|arm64)
-        ASSET_NAME="lidb-aarch64"
+        ARCH_NAME="aarch64"
         ;;
     *)
         error "Unsupported CPU architecture: $ARCH. Available release binaries: x86_64, aarch64."
@@ -174,6 +174,9 @@ if [ -z "$INSTALL_TAG" ]; then
 fi
 
 log "Target release: $INSTALL_TAG"
+VERSION="${INSTALL_TAG#v}"
+PACKAGE="lidb-v${VERSION}-linux-${ARCH_NAME}"
+ASSET_NAME="${PACKAGE}.tar.gz"
 log "Target architecture: $ARCH ($ASSET_NAME)"
 log "Destination: $DEST_PATH"
 
@@ -190,22 +193,22 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 BINARY_URL="https://github.com/$REPO/releases/download/$INSTALL_TAG/$ASSET_NAME"
-CHECKSUM_URL="https://github.com/$REPO/releases/download/$INSTALL_TAG/SHA256SUMS.txt"
+CHECKSUM_URL="https://github.com/$REPO/releases/download/$INSTALL_TAG/$ASSET_NAME.sha256"
 
 log "Downloading binary from $BINARY_URL..."
 if command -v curl >/dev/null 2>&1; then
     curl -fsSL "$BINARY_URL" -o "$TMPDIR/$ASSET_NAME"
-    curl -fsSL "$CHECKSUM_URL" -o "$TMPDIR/SHA256SUMS.txt"
+    curl -fsSL "$CHECKSUM_URL" -o "$TMPDIR/$ASSET_NAME.sha256"
 else
     wget -q "$BINARY_URL" -O "$TMPDIR/$ASSET_NAME"
-    wget -q "$CHECKSUM_URL" -O "$TMPDIR/SHA256SUMS.txt"
+    wget -q "$CHECKSUM_URL" -O "$TMPDIR/$ASSET_NAME.sha256"
 fi
 
 log "Verifying SHA256 checksum..."
 cd "$TMPDIR"
-EXPECTED_SHA=$(grep "$ASSET_NAME" SHA256SUMS.txt | awk '{print $1}')
+EXPECTED_SHA=$(awk '{print $1}' "$ASSET_NAME.sha256")
 if [ -z "$EXPECTED_SHA" ]; then
-    error "Checksum for $ASSET_NAME not found in release SHA256SUMS.txt."
+    error "Checksum for $ASSET_NAME not found in release checksum file."
 fi
 
 ACTUAL_SHA=$($SHA_CMD "$ASSET_NAME" | awk '{print $1}')
@@ -217,8 +220,14 @@ log "Checksum verified: $ACTUAL_SHA"
 # Ensure destination directory exists
 mkdir -p "$TARGET_DIR"
 
+log "Extracting $ASSET_NAME..."
+tar -xzf "$TMPDIR/$ASSET_NAME" -C "$TMPDIR"
+if [ ! -f "$TMPDIR/$PACKAGE/bin/$BINARY_NAME" ]; then
+    error "Release archive did not contain $PACKAGE/bin/$BINARY_NAME."
+fi
+
 log "Installing binary to $DEST_PATH..."
-cp "$TMPDIR/$ASSET_NAME" "$DEST_PATH"
+cp "$TMPDIR/$PACKAGE/bin/$BINARY_NAME" "$DEST_PATH"
 chmod 0755 "$DEST_PATH"
 
 log "Successfully installed $BINARY_NAME $INSTALL_TAG to $DEST_PATH!"
@@ -227,4 +236,4 @@ if ! printf "%s" ":$PATH:" | grep -q ":$TARGET_DIR:"; then
     log "Add it to your PATH by adding this line to your shell profile (~/.bashrc or ~/.zshrc):"
     log "  export PATH=\"\$PATH:$TARGET_DIR\""
 fi
-EOF
+

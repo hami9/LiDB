@@ -16,6 +16,11 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn("REPO=\"hami9/LiDB\"", content)
         self.assertIn("BINARY_NAME=\"lidash\"", content)
         self.assertIn("usage()", content)
+        # Asset names must match what the release workflow actually publishes:
+        # lidb-v<version>-linux-<arch>.tar.gz plus a per-archive .sha256.
+        self.assertIn('PACKAGE="lidb-v${VERSION}-linux-${ARCH_NAME}"', content)
+        self.assertIn('ASSET_NAME="${PACKAGE}.tar.gz"', content)
+        self.assertNotIn("SHA256SUMS.txt", content)
 
     def test_help_option_exits_zero_with_usage(self):
         # On POSIX or Git Bash on Windows:
