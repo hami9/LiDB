@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Installer now downloads the real release archives (`lidb-v<version>-linux-<arch>.tar.gz`) with checksum verification instead of nonexistent assets that returned 404.
+
 - `--ebpf` and `--interval-ms` are rejected by commands that cannot honor them instead of being silently ignored.
 
 - Live eBPF no longer claims `available` with zero events: until a real loader exists it reports `unsupported` with the reason.

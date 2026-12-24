@@ -641,3 +641,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-ignored-flags` from `main` (`0a6e9d4`, release `v0.0.45`), targeting patch release `v0.0.46`.
 - Unsupported `--ebpf`/`--interval-ms` combinations now fail with exit 2 instead of being silently ignored (ADR-059).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 183 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live `routes --ebpf` and `routes --interval-ms 60000` changed from exit 0 to exit 2 with clear messages.
+
+## 2026-12-24 — Installer assets
+
+- Branch: `fix-installer-assets`, targeting patch release `v0.0.47`.
+- Installer requested unpublished asset names and failed with 404 on WSL; now downloads and verifies the real tar.gz archive and extracts `bin/lidash` (ADR-060). Stray trailing EOF removed.
+- Verified locally: real install of v0.0.45 into a temp directory succeeded, checksum verified, `lidash --version` prints 0.0.45; 24 CI Python tests and doc links pass.
