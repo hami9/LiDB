@@ -635,3 +635,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** The installer builds the real archive name from the tag, verifies the per-archive checksum, extracts `bin/lidash`, and installs it. PACKAGING.md documents the real assets.
 
 **Migration / limits:** Same install locations and options; only the downloaded asset changes.
+
+
+## ADR-061 — Exit 1 means nothing usable, for every command (2026-12-24)
+
+**Status:** implemented on branch `fix-exit-codes`, pending review.
+
+**Context:** Help promised exit 1 for "no available metrics", but only doctor and export returned it; snapshot, routes, interfaces, sockets, network, and ebpf exited 0 with everything unavailable.
+
+**Decision:** Every data command exits 1 when nothing usable was collected (all its sources unavailable) and 0 when at least one source is available, degraded included. Export exits 1 only when both the snapshot and network parts are unusable.
+
+**Migration / limits:** Scripts checking `$?` now see failures they previously missed; output content is unchanged.

@@ -647,3 +647,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-installer-assets`, targeting patch release `v0.0.47`.
 - Installer requested unpublished asset names and failed with 404 on WSL; now downloads and verifies the real tar.gz archive and extracts `bin/lidash` (ADR-060). Stray trailing EOF removed.
 - Verified locally: real install of v0.0.45 into a temp directory succeeded, checksum verified, `lidash --version` prints 0.0.45; 24 CI Python tests and doc links pass.
+
+## 2026-12-24 — Exit codes
+
+- Branch: `fix-exit-codes` from `main` (`57be985`, release `v0.0.47`), targeting patch release `v0.0.48`.
+- Every data command now exits 1 when nothing usable was collected (ADR-061).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 183 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live empty-fixture run changed snapshot/routes/interfaces/sockets/network/ebpf from exit 0 to 1, live host commands still exit 0 (ebpf 1, honestly unsupported).
