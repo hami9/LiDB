@@ -613,3 +613,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** A passing capability probe now reports `unsupported` with the reason that the live loader is not implemented yet. Missing BTF and missing privilege keep their typed reasons; mock/fixture events are unchanged.
 
 **Migration / limits:** When a real loader lands, this status becomes `Available` only while programs are actually attached.
+
+
+## ADR-059 — Unsupported flags are rejected, not ignored (2026-12-24)
+
+**Status:** implemented on branch `fix-ignored-flags`, pending review.
+
+**Context:** `--ebpf` and `--interval-ms` were silently ignored by commands that cannot honor them, so a user could believe eBPF was on or sampling was slower when neither was true.
+
+**Decision:** `--ebpf` is accepted only by `ebpf` and `tui`; `--interval-ms` only by `snapshot`, `doctor`, `export`, and `tui`. Other combinations fail with exit 2 and a clear message. Help lists the supported commands.
+
+**Migration / limits:** Previously ignored flag combinations now error instead of running.

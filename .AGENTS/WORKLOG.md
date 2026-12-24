@@ -635,3 +635,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-ebpf-truthfulness` from `main` (`be0fbf1`, release `v0.0.44`), targeting patch release `v0.0.45`.
 - Live eBPF probe passing now reports unsupported (no loader, no events) instead of available (ADR-058).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 183 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live `lidash ebpf` changed from status=available events=0 to status=unsupported with the loader reason.
+
+## 2026-12-24 — Ignored flags
+
+- Branch: `fix-ignored-flags` from `main` (`0a6e9d4`, release `v0.0.45`), targeting patch release `v0.0.46`.
+- Unsupported `--ebpf`/`--interval-ms` combinations now fail with exit 2 instead of being silently ignored (ADR-059).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 183 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live `routes --ebpf` and `routes --interval-ms 60000` changed from exit 0 to exit 2 with clear messages.

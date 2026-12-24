@@ -35,8 +35,9 @@ Commands:
 Options:
   --json                 JSON output; no terminal required
   --output PATH          Write export bundle to a specified file
-  --ebpf                 Enable optional eBPF tracepoint probes
+  --ebpf                 Enable optional eBPF tracepoint probes (ebpf, tui)
   --interval-ms N        Sample interval, 250..60000 milliseconds
+                         (snapshot, doctor, export, tui)
   --proc-root PATH       Read a fixture instead of /proc; output is labeled fixture
   --sys-root PATH        Read a fixture instead of /sys; output is labeled fixture
                          Giving only one root derives the other inside the
@@ -96,6 +97,7 @@ impl Config {
         let mut fixture = false;
         let mut output_file: Option<PathBuf> = None;
         let mut ebpf = false;
+        let mut ebpf_flag = false;
         while let Some(arg) = args.next() {
             match arg.to_str() {
                 Some("-h" | "--help" | "help") => {
@@ -117,7 +119,10 @@ impl Config {
                 }
                 Some("tui") => set_command(&mut command, Command::Tui)?,
                 Some("--json") => json = true,
-                Some("--ebpf") => ebpf = true,
+                Some("--ebpf") => {
+                    ebpf = true;
+                    ebpf_flag = true;
+                }
                 Some("--output") => {
                     let path: PathBuf = args.next().ok_or("--output requires a path")?.into();
                     if path.as_os_str().is_empty() {
@@ -163,6 +168,20 @@ impl Config {
             return Err(
                 "--json is supported by snapshot, doctor, routes, interfaces, sockets, network, export, and ebpf; choose one of those commands"
                     .into(),
+            );
+        }
+        // Flags a command cannot honor are rejected, never silently ignored.
+        if ebpf_flag && !matches!(command, Command::Ebpf | Command::Tui) {
+            return Err("--ebpf is supported only by the ebpf and tui commands".into());
+        }
+        if interval.is_some()
+            && !matches!(
+                command,
+                Command::Snapshot | Command::Doctor | Command::Export | Command::Tui
+            )
+        {
+            return Err(
+                "--interval-ms is supported only by snapshot, doctor, export, and tui".into(),
             );
         }
         if output_file.is_some() && command != Command::Export {
@@ -301,7 +320,13 @@ mod tests {
             parse(&["bpf", "--json"], false).unwrap().command,
             Command::Ebpf
         );
-        assert!(parse(&["snapshot", "--ebpf"], false).unwrap().ebpf);
+        assert!(parse(&["tui", "--ebpf"], true).unwrap().ebpf);
+        // Flags a command cannot honor are rejected, not silently ignored.
+        assert!(parse(&["snapshot", "--ebpf"], false).is_err());
+        assert!(parse(&["routes", "--ebpf"], false).is_err());
+        assert!(parse(&["routes", "--interval-ms", "1000"], false).is_err());
+        assert!(parse(&["ebpf", "--interval-ms", "1000"], false).is_err());
+        assert!(parse(&["snapshot", "--interval-ms", "1000"], false).is_ok());
         assert!(parse(&["tui", "--json"], true).is_err());
     }
 
