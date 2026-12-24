@@ -99,6 +99,12 @@ impl Worker {
         interval: Duration,
         active: Arc<AtomicBool>,
     ) -> io::Result<Self> {
+        if interval.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "collector interval must not be zero",
+            ));
+        }
         // On spawn failure the local guard releases admission before returning.
         let admission = Admission::acquire(active)?;
         let latest = Arc::new(Mutex::new(Latest::default()));
@@ -119,7 +125,8 @@ impl Worker {
                 }
                 // No mailbox lock is held during the potentially blocking read.
                 let (snapshot, network, ebpf) = sample();
-                let collected_at = Instant::now();
+                // Stamp the batch when collection began, so its age is honest.
+                let collected_at = began;
                 let Ok(mut slot) = worker_latest.lock() else {
                     break;
                 };
@@ -129,7 +136,7 @@ impl Worker {
                 if slot.cancelled {
                     break;
                 }
-                if collected_at.duration_since(began) >= SAMPLE_TIMEOUT {
+                if began.elapsed() >= SAMPLE_TIMEOUT {
                     slot.sample_timed_out = true;
                     slot.cancelled = true;
                     slot.update = None;
@@ -146,7 +153,10 @@ impl Worker {
                     skipped_updates: slot.skipped_updates,
                 });
                 drop(slot);
-                match cancellation.recv_timeout(interval) {
+                // The interval is the period between batch starts, not a
+                // post-sample sleep, so slow collection does not drift it.
+                let wait = interval.saturating_sub(began.elapsed());
+                match cancellation.recv_timeout(wait) {
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     _ => break,
                 }
@@ -163,7 +173,14 @@ impl Worker {
     pub fn take_latest(&self) -> io::Result<Option<Update>> {
         self.latest
             .lock()
-            .map(|mut slot| slot.update.take())
+            .map(|mut slot| {
+                let update = slot.update.take();
+                if update.is_some() {
+                    // Skipped counts describe the taken update, not all time.
+                    slot.skipped_updates = 0;
+                }
+                update
+            })
             .map_err(|_| io::Error::other("collector mailbox failed"))
     }
 
@@ -511,17 +528,11 @@ mod tests {
         for _ in 0..3 {
             ticks.recv_timeout(Duration::from_secs(2)).unwrap();
         }
-        // Lock acquisition waits for the latest publication, rather than assuming send timing.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let update = loop {
-            if let Some(update) = worker.take_latest().unwrap() {
-                if update.snapshot.monotonic_ns() >= 2 {
-                    break update;
-                }
-            }
-            assert!(Instant::now() < deadline);
-            thread::yield_now();
-        };
+        // Let several batches replace the pending one, then take once: the
+        // skipped count describes this update and resets after the take.
+        thread::sleep(Duration::from_millis(50));
+        let update = worker.take_latest().unwrap().unwrap();
+        assert!(update.snapshot.monotonic_ns() >= 2);
         assert!(update.skipped_updates > 0);
         worker.shutdown().unwrap();
 

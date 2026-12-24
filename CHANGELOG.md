@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- TUI refresh interval is now the period between batch starts instead of drifting by collection time; batch age includes collection time and skipped counts reset after each take.
+
 - Unknown arguments, error messages, and export paths escape control characters, so they cannot inject terminal escape sequences.
 
 - Route and socket caps are shared round-robin across families/tables, so a full IPv4 table no longer drops the IPv6 default route.

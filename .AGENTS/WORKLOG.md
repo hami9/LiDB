@@ -665,3 +665,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-output-escapes` from `main` (`f60b0fc`, release `v0.0.49`), targeting patch release `v0.0.50`.
 - Echoed untrusted text escapes control characters (ADR-063).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 185 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live unknown-argument escape sequence now prints as `\u{1b}[31m` instead of coloring the terminal.
+
+## 2026-12-25 — Worker truthfulness
+
+- Branch: `fix-worker-truthfulness` from `main` (`11b29b1`, release `v0.0.50`), targeting patch release `v0.0.51`.
+- Interval is a period, batches stamp collection start, skipped counts reset on take, zero interval rejected (ADR-064).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 185 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass.
