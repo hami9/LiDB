@@ -62,6 +62,7 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::snapshot_text(&snapshot).as_bytes())?;
             }
+            return Ok(output::DoctorReport::from_snapshot(&snapshot).exit_code());
         }
         Command::Routes => {
             let collector = collector(&config);
@@ -72,6 +73,10 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::routes_text(&report).as_bytes())?;
             }
+            // Exit 1 when nothing usable was collected, matching doctor.
+            return Ok(u8::from(
+                !(report.v4_status.is_available() || report.v6_status.is_available()),
+            ));
         }
         Command::Interfaces => {
             let collector = collector(&config);
@@ -82,6 +87,8 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::interfaces_text(&report).as_bytes())?;
             }
+            // Exit 1 when nothing usable was collected, matching doctor.
+            return Ok(u8::from(!(report.status.is_available())));
         }
         Command::Sockets => {
             let collector = collector(&config);
@@ -92,6 +99,13 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::sockets_text(&report).as_bytes())?;
             }
+            // Exit 1 when nothing usable was collected, matching doctor.
+            return Ok(u8::from(
+                !(report.tcp_v4_status.is_available()
+                    || report.tcp_v6_status.is_available()
+                    || report.udp_v4_status.is_available()
+                    || report.udp_v6_status.is_available()),
+            ));
         }
         Command::Network => {
             let collector = collector(&config);
@@ -102,6 +116,12 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::network_text(&report).as_bytes())?;
             }
+            // Exit 1 when nothing usable was collected, matching doctor.
+            return Ok(u8::from(
+                !(report.interfaces_status().is_available()
+                    || report.routes_status().is_available()
+                    || report.sockets_status().is_available()),
+            ));
         }
         Command::Ebpf => {
             let collector = collector(&config);
@@ -112,6 +132,8 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             } else {
                 output.write_all(output::ebpf_text(&report).as_bytes())?;
             }
+            // Exit 1 when nothing usable was collected, matching doctor.
+            return Ok(u8::from(!(report.status().is_available())));
         }
         Command::Export => {
             // Fail fast on a bad output path instead of after sampling.
@@ -124,7 +146,10 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
             let snapshot = collector.sample();
             let doctor = output::DoctorReport::from_snapshot(&snapshot);
             let network = collector.network();
-            let exit_code = doctor.exit_code();
+            let network_usable = network.interfaces_status().is_available()
+                || network.routes_status().is_available()
+                || network.sockets_status().is_available();
+            let exit_code = u8::from(doctor.exit_code() == 1 && !network_usable);
             let monotonic_ns = snapshot.monotonic_ns();
             let collection_duration_ns = snapshot
                 .collection_duration_ns()

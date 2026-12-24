@@ -192,6 +192,19 @@ fn doctor_derives_capabilities_from_reads_and_marks_complete_source_failure() {
             fs::remove_file(path).unwrap();
         }
     }
+    // Every command exits 1 when nothing usable was collected, not only doctor.
+    for command in [
+        "snapshot",
+        "routes",
+        "interfaces",
+        "sockets",
+        "network",
+        "ebpf",
+        "export",
+    ] {
+        let output = fixture.run(&[command]);
+        assert_eq!(output.status.code(), Some(1), "{command}");
+    }
     let output = fixture.run(&["capabilities", "--json"]);
     assert_eq!(output.status.code(), Some(1));
     let unavailable: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -229,7 +242,11 @@ fn non_linux_platforms_report_unsupported_cleanly() {
 fn explicit_system_proc_root_remains_labeled_fixture() {
     let output = binary(&["status", "--json", "--proc-root", "/proc"]);
     assert_eq!(json(&output)["mode"], "fixture");
-    let routes = json(&binary(&["routes", "--json", "--proc-root", "/proc"]));
+    // Fixture mode refuses the live /proc/net directory, so routes exit 1
+    // (nothing usable) while still labeling the output fixture.
+    let output = binary(&["routes", "--json", "--proc-root", "/proc"]);
+    assert_eq!(output.status.code(), Some(1));
+    let routes: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(routes["mode"], "fixture");
 }
 
@@ -399,7 +416,10 @@ fn interfaces_empty_missing_and_denied_sources_are_distinct() {
         fs::set_permissions(&sys_net, fs::Permissions::from_mode(0o0)).unwrap();
         let denied = fixture.run(&["interfaces", "--json"]);
         fs::set_permissions(&sys_net, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(json(&denied)["status"]["status"], "permission_denied");
+        // Nothing usable: exit 1, with the typed status still in the output.
+        assert_eq!(denied.status.code(), Some(1));
+        let denied: Value = serde_json::from_slice(&denied.stdout).unwrap();
+        assert_eq!(denied["status"]["status"], "permission_denied");
     }
 }
 
@@ -710,8 +730,13 @@ Inter-|   Receive                                                |  Transmit
 #[test]
 fn ebpf_command_runs_cleanly_on_all_platforms() {
     let output = binary(&["ebpf", "--json"]);
-    assert!(output.status.success());
-    let data = json(&output);
+    // Exit 1 when eBPF is not available (no live loader yet), 0 when it is.
+    assert!(matches!(output.status.code(), Some(0 | 1)));
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        output.status.code() == Some(0),
+        data["status"]["status"] == "available"
+    );
     assert_eq!(data["schema"], "0.1");
     assert_eq!(data["clock_source"], "collector_monotonic");
     assert!(data.get("status").is_some());
@@ -720,7 +745,7 @@ fn ebpf_command_runs_cleanly_on_all_platforms() {
     assert_eq!(data["mode"], "live");
 
     let text_output = binary(&["ebpf"]);
-    assert!(text_output.status.success());
+    assert!(matches!(text_output.status.code(), Some(0 | 1)));
     let text = String::from_utf8(text_output.stdout).unwrap();
     assert!(text.contains("LiDB live ebpf"));
 }
