@@ -171,7 +171,11 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
                     output::export_text(&export).into_bytes()
                 };
                 write_export_atomically(path, &bytes)?;
-                writeln!(output, "Exported diagnostic evidence to {}", path.display())?;
+                writeln!(
+                    output,
+                    "Exported diagnostic evidence to {}",
+                    output::escape_text(&path.display().to_string())
+                )?;
             } else if config.json {
                 serde_json::to_writer(&mut output, &export)?;
                 output.write_all(b"\n")?;

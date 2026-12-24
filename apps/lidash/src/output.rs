@@ -1,3 +1,17 @@
+/// Escapes control characters so untrusted text (arguments, paths) cannot
+/// inject terminal escape sequences into text output.
+pub fn escape_text(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if ch.is_control() {
+            out.extend(ch.escape_unicode());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 use lidb_core::{
     network::NetworkReport, MetricObservation, MetricValue, Snapshot, SnapshotMode,
     SNAPSHOT_SCHEMA_VERSION,
@@ -609,6 +623,16 @@ pub fn ebpf_text(report: &lidb_core::ebpf::EbpfReport) -> String {
 mod tests {
     use super::*;
     use lidb_core::{MetricState, Unit};
+
+    #[test]
+    fn escape_text_neutralizes_terminal_escapes() {
+        assert_eq!(escape_text("plain text"), "plain text");
+        assert_eq!(
+            escape_text("\u{1b}[31mred\u{1b}[0m"),
+            "\\u{1b}[31mred\\u{1b}[0m"
+        );
+        assert!(!escape_text("a\nb\tc").chars().any(char::is_control));
+    }
 
     #[test]
     fn doctor_reports_partial_sources_and_real_zero_as_usable() {

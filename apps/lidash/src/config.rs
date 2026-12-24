@@ -156,7 +156,12 @@ impl Config {
                     sys_root = Some(path);
                     fixture = true;
                 }
-                _ => return Err(format!("unknown argument: {}", arg.to_string_lossy())),
+                _ => {
+                    return Err(format!(
+                        "unknown argument: {}",
+                        crate::output::escape_text(&arg.to_string_lossy())
+                    ))
+                }
             }
         }
         let command = command.unwrap_or(if interactive && !json {

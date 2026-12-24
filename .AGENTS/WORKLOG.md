@@ -659,3 +659,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-cap-starvation` from `main` (`f5fe8c6`, release `v0.0.48`), targeting patch release `v0.0.49`.
 - Route families and socket tables merge round-robin into their shared caps (ADR-062).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 184 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; new fixture test proves the IPv6 default route survives a full 1024-entry IPv4 table with dropped=1.
+
+## 2026-12-25 — Output escapes
+
+- Branch: `fix-output-escapes` from `main` (`f60b0fc`, release `v0.0.49`), targeting patch release `v0.0.50`.
+- Echoed untrusted text escapes control characters (ADR-063).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, 185 Rust tests passed (1 ignored), 24 CI Python tests, doc links pass; live unknown-argument escape sequence now prints as `\u{1b}[31m` instead of coloring the terminal.
