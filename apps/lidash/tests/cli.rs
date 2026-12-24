@@ -416,7 +416,10 @@ fn interfaces_empty_missing_and_denied_sources_are_distinct() {
         fs::set_permissions(&sys_net, fs::Permissions::from_mode(0o0)).unwrap();
         let denied = fixture.run(&["interfaces", "--json"]);
         fs::set_permissions(&sys_net, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(json(&denied)["status"]["status"], "permission_denied");
+        // Nothing usable: exit 1, with the typed status still in the output.
+        assert_eq!(denied.status.code(), Some(1));
+        let denied: Value = serde_json::from_slice(&denied.stdout).unwrap();
+        assert_eq!(denied["status"]["status"], "permission_denied");
     }
 }
 
