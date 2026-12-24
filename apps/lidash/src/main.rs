@@ -16,7 +16,10 @@ fn main() -> ExitCode {
     let config = match Config::parse(env::args_os().skip(1), interactive) {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("lidash: {error}\nUse --help for usage.");
+            eprintln!(
+                "lidash: {}\nUse --help for usage.",
+                lidash::output::escape_text(&error)
+            );
             return ExitCode::from(2);
         }
     };
@@ -31,7 +34,10 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("lidash: {error}");
+            eprintln!(
+                "lidash: {}",
+                lidash::output::escape_text(&error.to_string())
+            );
             ExitCode::from(2)
         }
     }

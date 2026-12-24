@@ -657,3 +657,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Route families and socket tables merge round-robin into the shared cap. Every available source keeps a fair share; dropped counts still report the overflow.
 
 **Migration / limits:** Record order interleaves sources instead of grouping by family/table.
+
+
+## ADR-063 — Untrusted text is escaped in text output (2026-12-25)
+
+**Status:** implemented on branch `fix-output-escapes`, pending review.
+
+**Context:** Collected fields already reject control characters, but user-supplied text echoed back (unknown arguments, error messages, export paths) could carry terminal escape sequences into the user's terminal.
+
+**Decision:** A single `escape_text` helper renders control characters as `\u{..}` in argument errors, runtime errors, and the export confirmation path. JSON output is unchanged (serde already escapes).
+
+**Migration / limits:** Control characters in echoed text now show escaped instead of acting on the terminal.
