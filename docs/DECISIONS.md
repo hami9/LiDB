@@ -668,3 +668,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** A single `escape_text` helper renders control characters as `\u{..}` in argument errors, runtime errors, and the export confirmation path. JSON output is unchanged (serde already escapes).
 
 **Migration / limits:** Control characters in echoed text now show escaped instead of acting on the terminal.
+
+
+## ADR-064 — Worker interval is a period, ages are honest (2026-12-25)
+
+**Status:** implemented on branch `fix-worker-truthfulness`, pending review.
+
+**Context:** The TUI worker slept the full interval after each sample, so the real period drifted by the collection time; batches were stamped at completion, under-reporting age; skipped counts accumulated forever; a zero interval was accepted.
+
+**Decision:** The interval is the period between batch starts (wait is interval minus elapsed). Batches stamp collection start. Skipped counts reset when an update is taken. Zero interval is rejected.
+
+**Migration / limits:** Refresh cadence matches the documented interval; displayed ages include collection time.
