@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Route and socket caps are shared round-robin across families/tables, so a full IPv4 table no longer drops the IPv6 default route.
+
 - All data commands exit 1 when nothing usable was collected, matching the documented exit codes; previously only doctor and export did.
 
 - Installer now downloads the real release archives (`lidb-v<version>-linux-<arch>.tar.gz`) with checksum verification instead of nonexistent assets that returned 404.
