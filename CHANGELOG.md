@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Export refuses to replace a symlink, FIFO, device, socket, directory, or hardlinked file instead of silently turning it into a regular bundle.
+
 - TUI refresh interval is now the period between batch starts instead of drifting by collection time; batch age includes collection time and skipped counts reset after each take.
 
 - Unknown arguments, error messages, and export paths escape control characters, so they cannot inject terminal escape sequences.

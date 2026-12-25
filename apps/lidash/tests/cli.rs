@@ -645,6 +645,34 @@ fn export_command_runs_cleanly_on_all_platforms() {
 }
 
 #[test]
+#[cfg(unix)]
+fn export_refuses_special_destinations() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(format!("lidash-export-special-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("victim"), "precious").unwrap();
+    symlink("victim", dir.join("link")).unwrap();
+    std::fs::hard_link(dir.join("victim"), dir.join("hard")).unwrap();
+    for name in ["link", "hard"] {
+        let path = dir.join(name);
+        let output = binary(&["export", "--output", path.to_str().unwrap()]);
+        assert_eq!(output.status.code(), Some(2), "{name}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("victim")).unwrap(),
+        "precious"
+    );
+    assert!(dir
+        .join("link")
+        .symlink_metadata()
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn export_command_writes_to_output_file() {
     let temp_json = std::env::temp_dir().join(format!(
         "lidash-export-{}-{}.json",

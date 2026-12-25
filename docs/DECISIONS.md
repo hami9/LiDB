@@ -679,3 +679,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** The interval is the period between batch starts (wait is interval minus elapsed). Batches stamp collection start. Skipped counts reset when an update is taken. Zero interval is rejected.
 
 **Migration / limits:** Refresh cadence matches the documented interval; displayed ages include collection time.
+
+
+## ADR-065 — Export never replaces special files (2026-12-25)
+
+**Status:** implemented on branch `fix-export-destination`, pending review.
+
+**Context:** Adversarial testing found `export --output` silently replaced special files (device nodes, FIFO, symlink, hardlink) with a regular `0600` bundle via the atomic rename and reported success; as root that can destroy a device node such as `/dev/null`, and `/dev/full` exited 0 instead of erroring.
+
+**Decision:** Export preflight refuses an existing destination that is not a plain regular file with a single link, before sampling, and re-checks right before the rename. A new file and a plain regular overwrite keep the atomic `0600` behavior.
+
+**Migration / limits:** Exporting onto a symlink or hardlink now errors with exit 2 instead of replacing it; export to a real path instead. A swap in the instant between the final check and the rename is still possible.
