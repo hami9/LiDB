@@ -189,12 +189,47 @@ pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> 
 }
 
 /// Checks the export destination before any sampling work happens.
+///
+/// An existing destination must be a plain regular file with a single
+/// link. Anything else (symlink, FIFO, device, socket, directory, or a
+/// hardlinked file) is refused: the atomic rename would otherwise
+/// silently replace that special file with a regular bundle and report
+/// success, which as root can destroy a device node such as /dev/null.
 fn preflight_export_path(path: &std::path::Path) -> Result<(), io::Error> {
-    if path.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::IsADirectory,
-            "export output path is a directory",
-        ));
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            let file_type = metadata.file_type();
+            if file_type.is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "export output path is a symlink; refusing to replace it",
+                ));
+            }
+            if file_type.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::IsADirectory,
+                    "export output path is a directory",
+                ));
+            }
+            if !file_type.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "export output path is not a regular file; refusing to replace it",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if metadata.nlink() > 1 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "export output path is hardlinked; refusing to replace it",
+                    ));
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(parent) = parent {
@@ -258,6 +293,9 @@ fn write_export_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<(), i
         file.flush()?;
         file.sync_all()?;
         drop(file);
+        // Re-check right before the rename: the destination may have been
+        // swapped for a special file while sampling ran.
+        preflight_export_path(path)?;
         std::fs::rename(&temp_path, path)?;
         // Sync the directory so the rename itself survives a crash.
         #[cfg(unix)]
@@ -295,6 +333,72 @@ mod export_tests {
         // Bad destinations fail in preflight, before sampling.
         assert!(preflight_export_path(&dir).is_err());
         assert!(preflight_export_path(&dir.join("missing/bundle.txt")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn export_refuses_special_and_hardlinked_destinations() {
+        let dir =
+            std::env::temp_dir().join(format!("lidb-export-special-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Symlink: refused, link and target untouched.
+        let target = dir.join("target.txt");
+        std::fs::write(&target, b"target").unwrap();
+        let link = dir.join("link.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(preflight_export_path(&link).is_err());
+        assert!(write_export_atomically(&link, b"bundle").is_err());
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"target");
+
+        // Hardlinked regular file: refused, both names keep old content.
+        let hard = dir.join("hard.txt");
+        std::fs::write(&hard, b"original").unwrap();
+        let hard_alias = dir.join("hard-alias.txt");
+        std::fs::hard_link(&hard, &hard_alias).unwrap();
+        assert!(preflight_export_path(&hard).is_err());
+        assert!(write_export_atomically(&hard, b"bundle").is_err());
+        assert_eq!(std::fs::read(&hard).unwrap(), b"original");
+        assert_eq!(std::fs::read(&hard_alias).unwrap(), b"original");
+
+        // FIFO: refused, still a FIFO afterwards.
+        let fifo = dir.join("fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(preflight_export_path(&fifo).is_err());
+        assert!(write_export_atomically(&fifo, b"bundle").is_err());
+        assert!(!std::fs::symlink_metadata(&fifo)
+            .unwrap()
+            .file_type()
+            .is_file());
+
+        // Unix socket: refused, still a socket afterwards.
+        let socket = dir.join("socket");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(preflight_export_path(&socket).is_err());
+        assert!(write_export_atomically(&socket, b"bundle").is_err());
+        assert!(!std::fs::symlink_metadata(&socket)
+            .unwrap()
+            .file_type()
+            .is_file());
+        drop(listener);
+
+        // A new file and a plain regular overwrite still work.
+        let fresh = dir.join("fresh.txt");
+        write_export_atomically(&fresh, b"bundle").unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"bundle");
+        write_export_atomically(&fresh, b"bundle v2").unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"bundle v2");
+
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
