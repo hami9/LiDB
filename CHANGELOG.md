@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Docs now say plainly that the live eBPF loader is not built yet, and document exit codes and export safety for every command.
+
 - Broken pipe no longer masks failure exit codes or lost export bundles; flag-like path values and stray arguments after --help/--version are rejected; stderr failures no longer panic.
 
 - Export refuses to replace a symlink, FIFO, device, socket, directory, or hardlinked file instead of silently turning it into a regular bundle.

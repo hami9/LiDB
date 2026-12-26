@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/hami9/LiDB/main/scripts/install.sh 
 curl -fsSL https://raw.githubusercontent.com/hami9/LiDB/main/scripts/install.sh | sh -s -- --dir ~/.local/bin
 
 # Install a specific release tag
-curl -fsSL https://raw.githubusercontent.com/hami9/LiDB/main/scripts/install.sh | sh -s -- --tag v0.0.6
+curl -fsSL https://raw.githubusercontent.com/hami9/LiDB/main/scripts/install.sh | sh -s -- --tag vX.Y.Z
 
 # Preview installation actions without writing files
 curl -fsSL https://raw.githubusercontent.com/hami9/LiDB/main/scripts/install.sh | sh -s -- --dry-run
