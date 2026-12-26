@@ -4,6 +4,10 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ## [Unreleased]
 
+### Added
+
+- `lidash update` downloads the latest release, verifies its checksum, and replaces the binary.
+
 ### Fixed
 
 - Short MAC addresses and zero MTU are rejected; oversized device and interface lists degrade instead of failing or reading without bound.
