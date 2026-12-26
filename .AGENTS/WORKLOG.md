@@ -695,3 +695,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-hostile-inputs` from `main` (release `v0.0.54`), targeting patch release `v0.0.55`.
 - Production-foundations slice 3: MAC octet count, positive MTU, bounded device/interface collection (ADR-067).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, Rust tests passed, 24 CI Python tests, doc links pass.
+
+## 2026-12-26 — Self-update
+
+- Branch: `add-update-command` from `main`, targeting patch release `v0.0.56`.
+- `lidash update` / `--update` / `-update` (ADR-068), checksum-verified atomic replace.
+- Verified locally: a copied binary updated itself from GitHub and reported the new version; WSL test pending on the maintainer machine.

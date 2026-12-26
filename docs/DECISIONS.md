@@ -712,3 +712,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** MAC addresses need 6 to 20 octets. MTU must be a positive plain integer. Device tables keep the first devices instead of failing whole. Interface name collection is bounded and record reads stop at the cap; the rest are counted as dropped.
 
 **Migration / limits:** Interfaces with a short MAC or zero MTU are now dropped and counted, not reported.
+
+
+## ADR-068 — Self-update command (2026-12-26)
+
+**Status:** implemented on branch `add-update-command`, pending review.
+
+**Context:** Updating meant re-running the install script by hand.
+
+**Decision:** `lidash update` (also `--update`/`-update`) finds the latest GitHub release, downloads the archive for this architecture with system `curl`, verifies its SHA-256, and atomically replaces the running binary. No network code or new dependency enters the binary; `curl`, `tar`, and `sha256sum` must exist. This is the one command that writes outside export and the one that uses the network, only when asked.
+
+**Migration / limits:** Needs write permission on the binary path; a checksum mismatch aborts before replacing anything.

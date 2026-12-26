@@ -47,6 +47,7 @@ lidash export --output out.json # offline diagnostic evidence bundle
 lidash tui                     # explicitly request an interactive dashboard
 lidash --help
 lidash --version
+lidash update                  # download and install the latest release
 ```
 
 Use `--interval-ms` to choose a sampling interval from **250 to 60000 ms**: the default is 1000 ms for the dashboard and 250 ms for snapshot/doctor. One-shot commands collect two samples separated by that interval. The dashboard is monochrome; `--no-color` is accepted explicitly. A custom `--proc-root PATH` selects a procfs directory and labels output `fixture`; its data does not establish real-host validation. The CLI help documents where options are accepted.

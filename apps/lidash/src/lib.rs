@@ -4,6 +4,7 @@
 pub mod config;
 pub mod output;
 pub mod tui;
+pub mod update;
 pub mod worker;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -57,6 +58,17 @@ fn execute_inner(config: Config, mut output: impl Write) -> Result<u8, io::Error
     match config.command {
         Command::Help => {
             output.write_all(config::HELP.as_bytes())?;
+        }
+        Command::Update => {
+            let tag = update::latest_tag()?;
+            let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+            if tag == current {
+                writeln!(output, "lidash {current} is already the latest")?;
+            } else {
+                let target = std::env::current_exe()?;
+                update::install(&tag, &target)?;
+                writeln!(output, "Updated lidash {current} -> {tag}")?;
+            }
         }
         Command::Version => {
             writeln!(

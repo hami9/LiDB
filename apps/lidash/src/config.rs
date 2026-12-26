@@ -19,7 +19,7 @@ pub const HELP: &str = r#"888      d8b 8888888b.                 888     888888b
 88888888 888 8888888P"  "Y888888  88888P' 888  888 8888888P"   "Y88P"  "Y888888 888      "Y88888
 
 LiDashBoard — read-only Linux host monitor
-Usage: lidash [snapshot|doctor|routes|interfaces|sockets|network|export|ebpf|tui] [OPTIONS]
+Usage: lidash [snapshot|doctor|routes|interfaces|sockets|network|export|ebpf|tui|update] [OPTIONS]
 
 Commands:
   snapshot       Print one host snapshot (alias: status)
@@ -31,6 +31,7 @@ Commands:
   export         Export offline diagnostic evidence bundle (alias: bundle)
   ebpf           Print eBPF network lifecycle events (alias: bpf)
   tui            Open the keyboard-driven terminal monitor
+  update         Download and install the latest release (also --update)
 
 Options:
   --json                 JSON output; no terminal required
@@ -68,6 +69,7 @@ pub enum Command {
     Tui,
     Help,
     Version,
+    Update,
 }
 
 #[derive(Clone, Debug)]
@@ -127,6 +129,9 @@ impl Config {
                     ebpf = true;
                 }
                 Some("tui") => set_command(&mut command, Command::Tui)?,
+                Some("update" | "--update" | "-update") => {
+                    set_command(&mut command, Command::Update)?
+                }
                 Some("--json") => json = true,
                 Some("--ebpf") => {
                     ebpf = true;
@@ -230,6 +235,9 @@ impl Config {
             return Err(
                 "--interval-ms is supported only by snapshot, doctor, export, and tui".into(),
             );
+        }
+        if command == Command::Update && (json || ebpf_flag || interval.is_some() || fixture) {
+            return Err("update takes no options".into());
         }
         if output_file.is_some() && command != Command::Export {
             return Err(
