@@ -701,3 +701,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Output is buffered so the exit code is known before writing; broken pipe preserves a nonzero code, fails a lost stdout export bundle with exit 2, and stays success for ordinary truncated output. Path options reject flag-like values. Help/version take no command or options and validate the whole argv. Stderr writes never panic.
 
 **Migration / limits:** `lidash --help extra` and `export --output --json` now error instead of silently succeeding.
+
+
+## ADR-067 — Hostile input bounds (2026-12-26)
+
+**Status:** implemented on branch `fix-hostile-inputs`, pending review.
+
+**Context:** Adversarial testing found 1-octet MACs and MTU 0 accepted as fact, a `/proc/net/dev` with over 64 interfaces killing the whole network source, and thousands of sysfs interfaces fully read before the cap applied.
+
+**Decision:** MAC addresses need 6 to 20 octets. MTU must be a positive plain integer. Device tables keep the first devices instead of failing whole. Interface name collection is bounded and record reads stop at the cap; the rest are counted as dropped.
+
+**Migration / limits:** Interfaces with a short MAC or zero MTU are now dropped and counted, not reported.

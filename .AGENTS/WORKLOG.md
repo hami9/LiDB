@@ -689,3 +689,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `update-docs` from `main` (`ad1faba`, release `v0.0.53`), targeting patch release `v0.0.54`.
 - README and support matrix no longer imply live eBPF events; exit codes and export safety documented; stale example tag removed.
 - Verified: doc links pass; claims checked against live `--help` and the v0.0.52/v0.0.53 behavior.
+
+## 2026-12-26 — Hostile input bounds
+
+- Branch: `fix-hostile-inputs` from `main` (release `v0.0.54`), targeting patch release `v0.0.55`.
+- Production-foundations slice 3: MAC octet count, positive MTU, bounded device/interface collection (ADR-067).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, Rust tests passed, 24 CI Python tests, doc links pass.

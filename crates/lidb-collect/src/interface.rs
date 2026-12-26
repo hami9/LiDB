@@ -351,7 +351,11 @@ fn linux_collect_interfaces(
             dropped_interfaces = dropped_interfaces.saturating_add(1);
             continue;
         }
-        iface_names.push(name_str.to_string());
+        if iface_names.len() < 4096 {
+            iface_names.push(name_str.to_string());
+        } else {
+            dropped_interfaces = dropped_interfaces.saturating_add(1);
+        }
     }
 
     // Sort interface names for deterministic evaluation
@@ -360,6 +364,11 @@ fn linux_collect_interfaces(
     let mut interfaces = Vec::new();
 
     for name in iface_names {
+        if interfaces.len() >= MAX_NETWORK_INTERFACES {
+            // Cap reached: count the rest without reading their files.
+            dropped_interfaces = dropped_interfaces.saturating_add(1);
+            continue;
+        }
         let iface_path = class_net.join(&name);
 
         // Path and symlink security validation
@@ -525,7 +534,15 @@ fn read_interface_record(
     // Read mtu
     match read_attribute_string(iface_path, "mtu", mode) {
         Ok(Some(text)) => {
-            if let Ok(mtu) = text.trim().parse::<u32>() {
+            let digits = text.trim();
+            if let Ok(mtu) = digits
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| digits.parse::<u32>().ok())
+                .flatten()
+                .filter(|mtu| *mtu > 0)
+                .ok_or(())
+            {
                 record = record.with_mtu(mtu);
             } else {
                 return Err(SourceAvailability::Error(
@@ -845,6 +862,19 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    #[test]
+    fn collect_interfaces_skips_short_mac_and_zero_mtu() {
+        let root = fixture_root("short-mac");
+        let class_net = root.join("sys/class/net");
+        write_fixture_interface(&class_net, "eth0", "1500", "aa:bb:cc:dd:ee:ff");
+        write_fixture_interface(&class_net, "eth1", "1500", "aa");
+        write_fixture_interface(&class_net, "eth2", "0", "aa:bb:cc:dd:ee:00");
+        let report = collect_interfaces(&root, &root.join("sys"), SnapshotMode::Fixture);
+        assert_eq!(report.interfaces.len(), 1);
+        assert_eq!(report.dropped_interfaces, 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn collect_interfaces_skips_bad_mac_address() {
         let root = fixture_root("bad-mac");

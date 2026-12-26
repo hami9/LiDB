@@ -216,9 +216,11 @@ impl InterfaceRecord {
     pub fn with_mac_address(mut self, mac: impl Into<String>) -> Result<Self, NetworkError> {
         let mac = mac.into();
         validate_string(&mac, "mac_address", MAX_MAC_ADDRESS_CHARS)?;
-        let valid = mac
-            .split(':')
-            .all(|octet| octet.len() == 2 && octet.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        let octets: Vec<&str> = mac.split(':').collect();
+        let valid = (6..=20).contains(&octets.len())
+            && octets.iter().all(|octet| {
+                octet.len() == 2 && octet.bytes().all(|byte| byte.is_ascii_hexdigit())
+            });
         if !valid {
             return Err(NetworkError::InvalidMacAddress);
         }
