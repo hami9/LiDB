@@ -262,6 +262,13 @@ impl InterfaceRecord {
         self.mtu
     }
 
+    /// Sets the operational state.
+    #[must_use]
+    pub const fn with_oper_state(mut self, state: InterfaceOperState) -> Self {
+        self.oper_state = state;
+        self
+    }
+
     /// Operational state.
     #[must_use]
     pub const fn oper_state(&self) -> InterfaceOperState {

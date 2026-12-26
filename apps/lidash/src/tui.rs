@@ -3221,13 +3221,9 @@ fn draw_ebpf(
     let Some(report) = ebpf else {
         frame.render_widget(
             Paragraph::new(
-                "eBPF lifecycle tracing is disabled by default.\n\n\
-                 Run lidash with --ebpf to enable in-kernel TCP lifecycle tracing:\n\
-                   cargo run -p lidash -- --ebpf\n\
-                   lidash tui --ebpf\n\n\
-                 Requirements:\n\
-                 - Linux kernel 4.16+ with BTF (/sys/kernel/btf/vmlinux)\n\
-                 - CAP_BPF or CAP_SYS_ADMIN privileges (or unprivileged safe fallback)",
+                "eBPF lifecycle tracing is off.\n\n\
+                 The live eBPF loader is not built yet, so no events are captured.\n\
+                 Run lidash tui --ebpf to see the capability probe result.",
             )
             .wrap(Wrap { trim: true })
             .block(
@@ -3888,7 +3884,7 @@ mod tests {
 
         // When ebpf is None (not enabled via --ebpf)
         let out_disabled = render(100, 30, &mut view);
-        assert!(out_disabled.contains("eBPF lifecycle tracing is disabled by default"));
+        assert!(out_disabled.contains("eBPF lifecycle tracing is off"));
         assert!(out_disabled.contains("--ebpf"));
 
         // When ebpf report is present but permission denied

@@ -592,6 +592,11 @@ fn read_interface_record(
             let hex_str = trimmed.strip_prefix("0x").unwrap_or(trimmed);
             if let Ok(raw_flags) = u32::from_str_radix(hex_str, 16) {
                 let decoded = decode_interface_flags(raw_flags);
+                if record.oper_state() == InterfaceOperState::Unknown
+                    && decoded.iter().any(|flag| flag == "UP")
+                {
+                    record = record.with_oper_state(InterfaceOperState::Up);
+                }
                 record = record
                     .with_flags(decoded)
                     .map_err(|e| SourceAvailability::Error(e.to_string()))?;

@@ -701,3 +701,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `add-update-command` from `main`, targeting patch release `v0.0.56`.
 - `lidash update` / `--update` / `-update` (ADR-068), checksum-verified atomic replace.
 - Verified locally: a copied binary updated itself from GitHub and reported the new version; WSL test pending on the maintainer machine.
+
+## 2026-12-26 — WSL findings
+
+- Branch: `fix-wsl-findings` from `main` (release `v0.0.56`), targeting patch release `v0.0.57`.
+- Maintainer WSL proof: install, update, doctor, snapshot, interfaces, export 0600, export /dev/null refused exit 2, TUI all live.
+- Fixes from that proof: update current-version string, honest eBPF tab text, loopback operstate from UP flag.

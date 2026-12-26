@@ -10,6 +10,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Update reports the real current version; the eBPF tab says the loader is not built yet; loopback shows up instead of unknown.
+
 - Short MAC addresses and zero MTU are rejected; oversized device and interface lists degrade instead of failing or reading without bound.
 
 - Docs now say plainly that the live eBPF loader is not built yet, and document exit codes and export safety for every command.
