@@ -677,3 +677,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-export-destination` from `main` (`48beea0`, release `v0.0.51`), targeting patch release `v0.0.52`.
 - Export refuses symlink, FIFO, device, socket, directory, and hardlinked destinations before sampling and again before the rename (ADR-065).
 - Verified locally on Linux x86_64: reproduced first (FIFO, symlink, and hardlink in a temp dir were replaced with regular `0600` files, exit 0), then fmt clean, clippy 0 warnings, 187 Rust tests passed (1 ignored), 24 CI Python tests, 210 doc links pass; live export to a new file and over a plain regular file still works at `0600`, special destinations now fail with exit 2 untouched.
+
+## 2026-12-26 — CLI contract
+
+- Branch: `fix-cli-contract` from `main` (`747bf08`, release `v0.0.52`), targeting patch release `v0.0.53`.
+- Production-foundations slice 2: broken pipe, flag-like values, help/version validation, stderr panic (ADR-066).
+- Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, Rust tests passed, 24 CI Python tests, doc links pass; live closed-pipe export exits 2, doctor keeps exit 1, snapshot truncation stays 0.
