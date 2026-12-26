@@ -98,12 +98,21 @@ impl Config {
         let mut output_file: Option<PathBuf> = None;
         let mut ebpf = false;
         let mut ebpf_flag = false;
+        let mut special: Option<Command> = None;
         while let Some(arg) = args.next() {
             match arg.to_str() {
                 Some("-h" | "--help" | "help") => {
-                    return Ok(Self::special(Command::Help));
+                    if special.is_some() {
+                        return Err("help and version cannot be combined".into());
+                    }
+                    special = Some(Command::Help);
                 }
-                Some("-V" | "--version") => return Ok(Self::special(Command::Version)),
+                Some("-V" | "--version") => {
+                    if special.is_some() {
+                        return Err("help and version cannot be combined".into());
+                    }
+                    special = Some(Command::Version);
+                }
                 Some("snapshot" | "status") => set_command(&mut command, Command::Snapshot)?,
                 Some("doctor" | "capabilities") => set_command(&mut command, Command::Doctor)?,
                 Some("routes" | "route") => set_command(&mut command, Command::Routes)?,
@@ -124,7 +133,14 @@ impl Config {
                     ebpf_flag = true;
                 }
                 Some("--output") => {
-                    let path: PathBuf = args.next().ok_or("--output requires a path")?.into();
+                    let value = args.next().ok_or("--output requires a path")?;
+                    if value
+                        .to_str()
+                        .is_some_and(|v| v.starts_with('-') && v.len() > 1)
+                    {
+                        return Err("--output requires a path, not another flag".into());
+                    }
+                    let path: PathBuf = value.into();
                     if path.as_os_str().is_empty() {
                         return Err("--output requires a nonempty path".into());
                     }
@@ -141,7 +157,14 @@ impl Config {
                     interval = Some(Duration::from_millis(ms));
                 }
                 Some("--proc-root") => {
-                    let path: PathBuf = args.next().ok_or("--proc-root requires a path")?.into();
+                    let value = args.next().ok_or("--proc-root requires a path")?;
+                    if value
+                        .to_str()
+                        .is_some_and(|v| v.starts_with('-') && v.len() > 1)
+                    {
+                        return Err("--proc-root requires a path, not another flag".into());
+                    }
+                    let path: PathBuf = value.into();
                     if path.as_os_str().is_empty() {
                         return Err("--proc-root requires a nonempty path".into());
                     }
@@ -149,7 +172,14 @@ impl Config {
                     fixture = true;
                 }
                 Some("--sys-root") => {
-                    let path: PathBuf = args.next().ok_or("--sys-root requires a path")?.into();
+                    let value = args.next().ok_or("--sys-root requires a path")?;
+                    if value
+                        .to_str()
+                        .is_some_and(|v| v.starts_with('-') && v.len() > 1)
+                    {
+                        return Err("--sys-root requires a path, not another flag".into());
+                    }
+                    let path: PathBuf = value.into();
                     if path.as_os_str().is_empty() {
                         return Err("--sys-root requires a nonempty path".into());
                     }
@@ -163,6 +193,18 @@ impl Config {
                     ))
                 }
             }
+        }
+        if let Some(special) = special {
+            if command.is_some()
+                || json
+                || ebpf_flag
+                || interval.is_some()
+                || output_file.is_some()
+                || fixture
+            {
+                return Err("help and version take no command or options".into());
+            }
+            return Ok(Self::special(special));
         }
         let command = command.unwrap_or(if interactive && !json {
             Command::Tui
@@ -332,6 +374,12 @@ mod tests {
         assert!(parse(&["routes", "--interval-ms", "1000"], false).is_err());
         assert!(parse(&["ebpf", "--interval-ms", "1000"], false).is_err());
         assert!(parse(&["snapshot", "--interval-ms", "1000"], false).is_ok());
+        // Flag-like values are not paths; help/version take nothing else.
+        assert!(parse(&["export", "--output", "--json"], false).is_err());
+        assert!(parse(&["snapshot", "--proc-root", "--json"], false).is_err());
+        assert!(parse(&["--help", "--unknown"], false).is_err());
+        assert!(parse(&["snapshot", "--version"], false).is_err());
+        assert!(parse(&["--help"], false).is_ok());
         assert!(parse(&["tui", "--json"], true).is_err());
     }
 

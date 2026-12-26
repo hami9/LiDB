@@ -690,3 +690,14 @@ Restore the terminal before worker cleanup on every return path. Cancellation wa
 **Decision:** Export preflight refuses an existing destination that is not a plain regular file with a single link, before sampling, and re-checks right before the rename. A new file and a plain regular overwrite keep the atomic `0600` behavior.
 
 **Migration / limits:** Exporting onto a symlink or hardlink now errors with exit 2 instead of replacing it; export to a real path instead. A swap in the instant between the final check and the rename is still possible.
+
+
+## ADR-066 — CLI contract: pipes, flag values, help (2026-12-26)
+
+**Status:** implemented on branch `fix-cli-contract`, pending review.
+
+**Context:** Adversarial testing found broken pipe masking real exit codes and lost export bundles, flag-like tokens consumed as paths (`export --output --json` created a file named `--json`), stderr write failure panicking with exit 101, and `--help`/`--version` swallowing later arguments.
+
+**Decision:** Output is buffered so the exit code is known before writing; broken pipe preserves a nonzero code, fails a lost stdout export bundle with exit 2, and stays success for ordinary truncated output. Path options reject flag-like values. Help/version take no command or options and validate the whole argv. Stderr writes never panic.
+
+**Migration / limits:** `lidash --help extra` and `export --output --json` now error instead of silently succeeding.

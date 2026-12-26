@@ -7,7 +7,7 @@ use lidash::{
 };
 use std::{
     env,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     process::ExitCode,
 };
 
@@ -16,7 +16,8 @@ fn main() -> ExitCode {
     let config = match Config::parse(env::args_os().skip(1), interactive) {
         Ok(config) => config,
         Err(error) => {
-            eprintln!(
+            let _ = writeln!(
+                io::stderr(),
                 "lidash: {}\nUse --help for usage.",
                 lidash::output::escape_text(&error)
             );
@@ -24,7 +25,8 @@ fn main() -> ExitCode {
         }
     };
     if config.command == Command::Tui && !interactive {
-        eprintln!(
+        let _ = writeln!(
+            io::stderr(),
             "lidash: tui requires terminal stdin and stdout; use snapshot or snapshot --json"
         );
         return ExitCode::from(2);
@@ -32,9 +34,9 @@ fn main() -> ExitCode {
     // TUI owns stdout while drawing. Headless writes propagate pipe failures.
     match execute(config, io::stdout()) {
         Ok(code) => ExitCode::from(code),
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!(
+            let _ = writeln!(
+                io::stderr(),
                 "lidash: {}",
                 lidash::output::escape_text(&error.to_string())
             );

@@ -27,6 +27,33 @@ pub fn collector(config: &Config) -> LinuxCollector {
 }
 
 pub fn execute(config: Config, mut output: impl Write) -> Result<u8, io::Error> {
+    if config.command == Command::Tui {
+        return execute_inner(config, output);
+    }
+    // Buffer first so the exit code is known before writing: a broken pipe
+    // must not mask a failure code or a lost export bundle as success.
+    let to_stdout_bundle = config.command == Command::Export && config.output_file.is_none();
+    let mut buffer = Vec::new();
+    let code = execute_inner(config, &mut buffer)?;
+    match output.write_all(&buffer).and_then(|()| output.flush()) {
+        Ok(()) => Ok(code),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+            if code != 0 {
+                Ok(code)
+            } else if to_stdout_bundle {
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "export bundle was not delivered: broken pipe",
+                ))
+            } else {
+                Ok(0)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn execute_inner(config: Config, mut output: impl Write) -> Result<u8, io::Error> {
     match config.command {
         Command::Help => {
             output.write_all(config::HELP.as_bytes())?;

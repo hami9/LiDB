@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Broken pipe no longer masks failure exit codes or lost export bundles; flag-like path values and stray arguments after --help/--version are rejected; stderr failures no longer panic.
+
 - Export refuses to replace a symlink, FIFO, device, socket, directory, or hardlinked file instead of silently turning it into a regular bundle.
 
 - TUI refresh interval is now the period between batch starts instead of drifting by collection time; batch age includes collection time and skipped counts reset after each take.
