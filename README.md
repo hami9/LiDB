@@ -42,7 +42,7 @@ lidash routes --json           # routing table entries (IPv4/IPv6)
 lidash interfaces --json       # network interfaces and namespace identity
 lidash sockets --json          # TCP and UDP socket endpoints
 lidash network --json          # unified network diagnostic report
-lidash ebpf --json             # optional read-only TCP lifecycle instrumentation
+lidash ebpf --json             # eBPF status (live loader not built yet)
 lidash export --output out.json # offline diagnostic evidence bundle
 lidash tui                     # explicitly request an interactive dashboard
 lidash --help
@@ -51,7 +51,9 @@ lidash --version
 
 Use `--interval-ms` to choose a sampling interval from **250 to 60000 ms**: the default is 1000 ms for the dashboard and 250 ms for snapshot/doctor. One-shot commands collect two samples separated by that interval. The dashboard is monochrome; `--no-color` is accepted explicitly. A custom `--proc-root PATH` selects a procfs directory and labels output `fixture`; its data does not establish real-host validation. The CLI help documents where options are accepted.
 
-The scaffold commands `status` and `capabilities` remain aliases for `snapshot` and `doctor`. Doctor exits 0 when at least one host value is available, 1 when none are available, and 2 for an input/runtime error. A partially unavailable host is still inspectable; check individual reasons.
+The scaffold commands `status` and `capabilities` remain aliases for `snapshot` and `doctor`. Every data command exits 0 when at least one source is usable, 1 when nothing usable was collected, and 2 for bad input or a runtime error. A partially unavailable host is still inspectable; check individual reasons.
+
+Export writes a private (`0600`) file and replaces it atomically. It refuses to replace a symlink, directory, FIFO, device, socket, or hardlinked file. The live eBPF loader is not built yet: `lidash ebpf` reports that honestly instead of showing fake events.
 
 In the dashboard, `q`, `Esc` or `Ctrl-C` quits; `Space` pauses displayed data while collection continues; `?`/`h` shows help. Arrow keys or `j`/`k`, PageUp/PageDown and Home/End scroll the observations.
 

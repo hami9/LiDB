@@ -683,3 +683,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-cli-contract` from `main` (`747bf08`, release `v0.0.52`), targeting patch release `v0.0.53`.
 - Production-foundations slice 2: broken pipe, flag-like values, help/version validation, stderr panic (ADR-066).
 - Verified locally on Linux x86_64: fmt clean, clippy 0 warnings, Rust tests passed, 24 CI Python tests, doc links pass; live closed-pipe export exits 2, doctor keeps exit 1, snapshot truncation stays 0.
+
+## 2026-12-26 — Docs accuracy
+
+- Branch: `update-docs` from `main` (`ad1faba`, release `v0.0.53`), targeting patch release `v0.0.54`.
+- README and support matrix no longer imply live eBPF events; exit codes and export safety documented; stale example tag removed.
+- Verified: doc links pass; claims checked against live `--help` and the v0.0.52/v0.0.53 behavior.

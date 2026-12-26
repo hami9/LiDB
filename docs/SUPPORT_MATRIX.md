@@ -30,7 +30,7 @@ LiDB reads Linux kernel procfs, sysfs, and optional tracepoints directly without
 | IPv4 & IPv6 routing tables | Linux 2.6+ | `/proc/net/route`, `/proc/net/ipv6_route` | `SourceAvailability::unsupported` |
 | TCP & UDP socket endpoints | Linux 2.6+ | `/proc/net/{tcp,tcp6,udp,udp6}` | `SourceAvailability::unsupported` |
 | Pressure Stall Info (PSI) | Linux 4.20+ | `/proc/pressure/{cpu,memory,io}` | `SourceAvailability::unsupported` |
-| eBPF TCP lifecycle events | Linux 4.16+ | `sock:inet_sock_set_state` via BTF | `SourceAvailability::unsupported` or `PermissionDenied` |
+| eBPF TCP lifecycle events | not built yet | capability probe only; no loader, no live events | `unsupported` (or `PermissionDenied` without privilege) |
 
 When an older kernel does not provide a feature (such as PSI on Linux 3.10, or BTF eBPF on Linux 4.14), `lidash` degrades gracefully:
 - It reports the exact source status as `unsupported` with a clear explanation.
@@ -41,10 +41,10 @@ When an older kernel does not provide a feature (such as PSI on Linux 3.10, or B
 
 | Environment | Supported | Operational Notes |
 | --- | --- | --- |
-| **Bare-metal Linux** | YES | Full visibility into host CPU, memory, disk, network, and eBPF. |
+| **Bare-metal Linux** | YES | Full visibility into host CPU, memory, disk, and network. eBPF loader not built yet. |
 | **KVM / QEMU / Proxmox VM** | YES | Full visibility within the virtual machine boundary. |
-| **Docker / Podman (root)** | YES | Telemetry scoped to container namespace; eBPF requires `CAP_BPF` or `--privileged`. |
-| **Rootless Containers** | YES | Full non-root procfs and sysfs diagnostics; eBPF degrades cleanly to `PermissionDenied`. |
+| **Docker / Podman (root)** | YES | Telemetry scoped to container namespace; eBPF loader not built yet. |
+| **Rootless Containers** | YES | Full non-root procfs and sysfs diagnostics; eBPF reports `unsupported`. |
 | **Kubernetes Pods** | YES | Network interfaces, routes, and sockets accurately reflect the Pod network namespace. |
 | **WSL2 (Windows Subsystem for Linux)** | YES | Uses standard Linux 5.15+ kernel; all procfs and network diagnostics fully supported. |
 
