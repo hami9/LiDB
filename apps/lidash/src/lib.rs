@@ -61,7 +61,10 @@ fn execute_inner(config: Config, mut output: impl Write) -> Result<u8, io::Error
         }
         Command::Update => {
             let tag = update::latest_tag()?;
-            let current = format!("v{}", env!("CARGO_PKG_VERSION"));
+            let current = format!(
+                "v{}",
+                option_env!("LIDB_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+            );
             if tag == current {
                 writeln!(output, "lidash {current} is already the latest")?;
             } else {
