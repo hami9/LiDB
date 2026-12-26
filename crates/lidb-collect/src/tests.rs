@@ -457,7 +457,8 @@ fn device_counts_duplicates_and_names_are_bounded() {
     }
     assert_eq!(parse::disks(&disks).unwrap().len(), MAX_DEVICES);
     disks.push_str("8 99 overflow 1 0 1 0 1 0 1 0 0 0 0\n");
-    assert!(parse::disks(&disks).is_err());
+    // Oversized tables degrade: first devices kept, excess skipped.
+    assert_eq!(parse::disks(&disks).unwrap().len(), MAX_DEVICES);
 
     let punctuation = network_line("eth+0", 1, 2);
     assert!(parse::network(&punctuation)

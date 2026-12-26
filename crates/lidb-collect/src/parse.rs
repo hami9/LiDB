@@ -271,7 +271,8 @@ pub(crate) fn disks(text: &str) -> Result<BTreeMap<String, TransferCounters>, St
 
 fn insert<T>(devices: &mut BTreeMap<String, T>, name: &str, counters: T) -> Result<(), State> {
     if devices.len() >= MAX_DEVICES {
-        return Err(error("source exceeds the device limit"));
+        // Degrade, do not fail the whole source: keep the first devices.
+        return Ok(());
     }
     if devices.insert(name.into(), counters).is_some() {
         return Err(error("source contains duplicate device names"));

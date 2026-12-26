@@ -6,6 +6,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Short MAC addresses and zero MTU are rejected; oversized device and interface lists degrade instead of failing or reading without bound.
+
 - Docs now say plainly that the live eBPF loader is not built yet, and document exit codes and export safety for every command.
 
 - Broken pipe no longer masks failure exit codes or lost export bundles; flag-like path values and stray arguments after --help/--version are rejected; stderr failures no longer panic.
