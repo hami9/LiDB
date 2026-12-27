@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- On a too-small terminal only quit keys work; the invisible filter no longer swallows q.
+
 - Update reports the real current version; the eBPF tab says the loader is not built yet; loopback shows up instead of unknown.
 
 - Short MAC addresses and zero MTU are rejected; oversized device and interface lists degrade instead of failing or reading without bound.

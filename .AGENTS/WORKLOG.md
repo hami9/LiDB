@@ -713,3 +713,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `add-adversarial-tests` from `main` (release `v0.0.57`), targeting patch release `v0.0.58`.
 - Production-foundations slice 4: the adversarial findings are now permanent integration tests.
 - Verified locally: fmt clean, clippy 0 warnings, 194 Rust tests passed (1 ignored), doc links pass.
+
+## 2026-12-27 — Small terminal keys
+
+- Branch: `fix-small-terminal` from `main` (release `v0.0.58`), targeting patch release `v0.0.59`.
+- Too-small screen now honors its promise: only q/Esc/Ctrl-C act.

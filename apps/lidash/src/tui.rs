@@ -179,6 +179,7 @@ pub struct View {
     pub network_panel: NetworkPanel,
     pub text_scroll: u16,
     pub(crate) text_page_size: u16,
+    pub(crate) too_small: bool,
     pub fixture: bool,
     pub tab: Tab,
     pub filter: String,
@@ -652,6 +653,11 @@ impl View {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return true;
         }
+        if self.too_small {
+            // The too-small screen promises only quit; do not open an
+            // invisible filter that would swallow the q.
+            return matches!(key.code, KeyCode::Char('q') | KeyCode::Esc);
+        }
         if self.filtering {
             match key.code {
                 KeyCode::Esc => {
@@ -880,7 +886,8 @@ pub fn draw(frame: &mut Frame<'_>, view: &mut View) {
             .as_ref()
             .map_or("live", |update| mode_name(update.snapshot.mode()))
     };
-    if area.width < 35 || area.height < 10 {
+    view.too_small = area.width < 35 || area.height < 10;
+    if view.too_small {
         let message = format!("LiDB {mode}\nTerminal too small\nResize to 35x10; q quits");
         frame.render_widget(Paragraph::new(message), area);
         return;
