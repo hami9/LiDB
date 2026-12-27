@@ -8,6 +8,10 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 - `lidash update` downloads the latest release, verifies its checksum, and replaces the binary.
 
+### Added
+
+- Permanent adversarial tests in CI: special export destinations, flag-like values, swallowed arguments, broken pipe, stderr failure, escape echo.
+
 ### Fixed
 
 - Update reports the real current version; the eBPF tab says the loader is not built yet; loopback shows up instead of unknown.

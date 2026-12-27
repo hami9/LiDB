@@ -707,3 +707,9 @@ Next action: review/integrate the tested public Core PR, then select one focused
 - Branch: `fix-wsl-findings` from `main` (release `v0.0.56`), targeting patch release `v0.0.57`.
 - Maintainer WSL proof: install, update, doctor, snapshot, interfaces, export 0600, export /dev/null refused exit 2, TUI all live.
 - Fixes from that proof: update current-version string, honest eBPF tab text, loopback operstate from UP flag.
+
+## 2026-12-26 — Adversarial tests in CI
+
+- Branch: `add-adversarial-tests` from `main` (release `v0.0.57`), targeting patch release `v0.0.58`.
+- Production-foundations slice 4: the adversarial findings are now permanent integration tests.
+- Verified locally: fmt clean, clippy 0 warnings, 194 Rust tests passed (1 ignored), doc links pass.
