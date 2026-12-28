@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- A collector panic is reported at once instead of looking like a 5s timeout with stale data.
+
 - On a too-small terminal only quit keys work; the invisible filter no longer swallows q.
 
 - Update reports the real current version; the eBPF tab says the loader is not built yet; loopback shows up instead of unknown.

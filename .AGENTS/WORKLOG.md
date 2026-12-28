@@ -718,3 +718,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-small-terminal` from `main` (release `v0.0.58`), targeting patch release `v0.0.59`.
 - Too-small screen now honors its promise: only q/Esc/Ctrl-C act.
+
+## 2026-12-28 — Worker panic
+
+- Branch: `fix-worker-panic` from `main` (release `v0.0.59`), targeting patch release `v0.0.60`.
+- Collector panic caught, latched, and reported immediately; stale update cleared.

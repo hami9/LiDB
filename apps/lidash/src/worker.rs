@@ -34,6 +34,7 @@ struct Latest {
     cancelled: bool,
     collecting_since: Option<Instant>,
     sample_timed_out: bool,
+    sample_panicked: bool,
 }
 
 // The owner releases admission only after joining the actual worker. A timeout
@@ -124,7 +125,21 @@ impl Worker {
                     slot.collecting_since = Some(began);
                 }
                 // No mailbox lock is held during the potentially blocking read.
-                let (snapshot, network, ebpf) = sample();
+                // A panic is a collector failure, not a slow sample: report it
+                // at once instead of serving stale data until the timeout.
+                let sampled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut sample));
+                let (snapshot, network, ebpf) = match sampled {
+                    Ok(batch) => batch,
+                    Err(_) => {
+                        if let Ok(mut slot) = worker_latest.lock() {
+                            slot.collecting_since = None;
+                            slot.sample_panicked = true;
+                            slot.cancelled = true;
+                            slot.update = None;
+                        }
+                        break;
+                    }
+                };
                 // Stamp the batch when collection began, so its age is honest.
                 let collected_at = began;
                 let Ok(mut slot) = worker_latest.lock() else {
@@ -194,6 +209,9 @@ impl Worker {
             .latest
             .lock()
             .map_err(|_| io::Error::other("collector mailbox failed"))?;
+        if slot.sample_panicked {
+            return Err(io::Error::other("collector panicked; readings unavailable"));
+        }
         if slot.sample_timed_out
             || slot
                 .collecting_since
@@ -469,7 +487,13 @@ mod tests {
             assert!(Instant::now() < deadline, "injected panic did not finish");
             thread::yield_now();
         }
-        assert_eq!(worker.shutdown().unwrap_err().kind(), io::ErrorKind::Other);
+        // The panic is reported as a collector failure, not a timeout.
+        assert!(worker
+            .check_collection()
+            .unwrap_err()
+            .to_string()
+            .contains("panicked"));
+        worker.shutdown().unwrap();
         let mut replacement = Worker::start_with_admission(
             || (Snapshot::new(0, 0, SnapshotMode::Fixture), None, None),
             Duration::from_secs(60),
