@@ -100,6 +100,7 @@ impl Config {
         let mut output_file: Option<PathBuf> = None;
         let mut ebpf = false;
         let mut ebpf_flag = false;
+        let mut no_color = false;
         let mut special: Option<Command> = None;
         while let Some(arg) = args.next() {
             match arg.to_str() {
@@ -132,12 +133,23 @@ impl Config {
                 Some("update" | "--update" | "-update") => {
                     set_command(&mut command, Command::Update)?
                 }
-                Some("--json") => json = true,
+                Some("--json") => {
+                    if json {
+                        return Err("--json given twice".into());
+                    }
+                    json = true;
+                }
                 Some("--ebpf") => {
+                    if ebpf_flag {
+                        return Err("--ebpf given twice".into());
+                    }
                     ebpf = true;
                     ebpf_flag = true;
                 }
                 Some("--output") => {
+                    if output_file.is_some() {
+                        return Err("--output given twice".into());
+                    }
                     let value = args.next().ok_or("--output requires a path")?;
                     if value
                         .to_str()
@@ -151,8 +163,16 @@ impl Config {
                     }
                     output_file = Some(path);
                 }
-                Some("--no-color") => {}
+                Some("--no-color") => {
+                    if no_color {
+                        return Err("--no-color given twice".into());
+                    }
+                    no_color = true;
+                }
                 Some("--interval-ms") => {
+                    if interval.is_some() {
+                        return Err("--interval-ms given twice".into());
+                    }
                     let value = args.next().ok_or("--interval-ms requires a number")?;
                     let ms: u64 = value
                         .to_str()
@@ -162,6 +182,9 @@ impl Config {
                     interval = Some(Duration::from_millis(ms));
                 }
                 Some("--proc-root") => {
+                    if proc_root.is_some() {
+                        return Err("--proc-root given twice".into());
+                    }
                     let value = args.next().ok_or("--proc-root requires a path")?;
                     if value
                         .to_str()
@@ -177,6 +200,9 @@ impl Config {
                     fixture = true;
                 }
                 Some("--sys-root") => {
+                    if sys_root.is_some() {
+                        return Err("--sys-root given twice".into());
+                    }
                     let value = args.next().ok_or("--sys-root requires a path")?;
                     if value
                         .to_str()

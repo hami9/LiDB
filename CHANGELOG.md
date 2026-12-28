@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Repeated options are rejected instead of silently keeping the last value.
+
 - A collector panic is reported at once instead of looking like a 5s timeout with stale data.
 
 - On a too-small terminal only quit keys work; the invisible filter no longer swallows q.
