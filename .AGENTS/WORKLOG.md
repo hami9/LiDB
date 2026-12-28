@@ -723,3 +723,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-worker-panic` from `main` (release `v0.0.59`), targeting patch release `v0.0.60`.
 - Collector panic caught, latched, and reported immediately; stale update cleared.
+
+## 2026-12-28 — Repeated flags
+
+- Branch: `reject-repeated-flags` from `main` (release `v0.0.60`), targeting patch release `v0.0.61`.
+- Every option may be given once; repeats exit 2.
