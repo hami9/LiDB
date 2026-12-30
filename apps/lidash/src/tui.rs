@@ -653,6 +653,14 @@ impl View {
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return true;
         }
+        // Ctrl/Alt chords are not plain keys: Ctrl-Q must not quit and
+        // Alt-1 must not switch tabs.
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
         if self.too_small {
             // The too-small screen promises only quit; do not open an
             // invisible filter that would swallow the q.
