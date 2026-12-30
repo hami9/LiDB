@@ -728,3 +728,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `reject-repeated-flags` from `main` (release `v0.0.60`), targeting patch release `v0.0.61`.
 - Every option may be given once; repeats exit 2.
+
+## 2026-12-28 — Key modifiers
+
+- Branch: `fix-key-modifiers` from `main` (release `v0.0.61`), targeting patch release `v0.0.62`.
+- Ctrl/Alt chords ignored except Ctrl-C quit.
