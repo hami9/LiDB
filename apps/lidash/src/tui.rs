@@ -2334,7 +2334,9 @@ fn draw_cpu_mem(
         Some(MetricState::Available(val)) => {
             let p = val.as_f64();
             let pct = p.clamp(0.0, 100.0) as u16;
-            (pct, format!("{p:.1}% [CPU Busy]"))
+            // 99.96 must not round up to a full 100.0 unless it is full.
+            let shown = if p < 100.0 { p.min(99.9) } else { 100.0 };
+            (pct, format!("{shown:.1}% [CPU Busy]"))
         }
         Some(MetricState::TemporarilyUnavailable(reason)) => (0, format!("CPU Busy: {reason}")),
         Some(state) => (0, format!("CPU Busy: {}", state.name())),
