@@ -738,3 +738,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-rate-format` from `main` (release `v0.0.62`), targeting patch release `v0.0.63`.
 - Binary size formatting promotes at the rounding boundary.
+
+## 2026-12-31 — Percent format
+
+- Branch: `fix-percent-format` from `main` (release `v0.0.63`), targeting patch release `v0.0.64`.
+- CPU busy display capped below 100 unless truly full.
