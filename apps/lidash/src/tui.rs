@@ -1331,21 +1331,22 @@ fn format_binary_scaled(value: f64, units: &[&str; 5]) -> String {
     if !value.is_finite() || value < 0.0 {
         return "-".to_owned();
     }
-    let value = if value == 0.0 { 0.0 } else { value };
-    const KIB: f64 = 1024.0;
-    const MIB: f64 = KIB * 1024.0;
-    const GIB: f64 = MIB * 1024.0;
-    const TIB: f64 = GIB * 1024.0;
-    if value < KIB {
-        format!("{value:.0} {}", units[0])
-    } else if value < MIB {
-        format!("{:.1} {}", value / KIB, units[1])
-    } else if value < GIB {
-        format!("{:.1} {}", value / MIB, units[2])
-    } else if value < TIB {
-        format!("{:.1} {}", value / GIB, units[3])
+    let mut scaled = if value == 0.0 { 0.0 } else { value };
+    let mut unit = 0;
+    while scaled >= 1024.0 && unit < 4 {
+        scaled /= 1024.0;
+        unit += 1;
+    }
+    // Rounding can reach 1024.0 just below the next unit; promote instead
+    // of printing "1024.0 KB/s".
+    if unit > 0 && unit < 4 && format!("{scaled:.1}") == "1024.0" {
+        scaled /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{scaled:.0} {}", units[0])
     } else {
-        format!("{:.1} {}", value / TIB, units[4])
+        format!("{scaled:.1} {}", units[unit])
     }
 }
 

@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Sizes just below the next unit promote instead of printing 1024.0.
+
 - Ctrl and Alt key chords no longer act as plain keys in the dashboard.
 
 - Repeated options are rejected instead of silently keeping the last value.
