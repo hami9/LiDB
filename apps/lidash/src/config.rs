@@ -176,6 +176,12 @@ impl Config {
                     let value = args.next().ok_or("--interval-ms requires a number")?;
                     let ms: u64 = value
                         .to_str()
+                        // Plain digits only: no sign, no leading zero.
+                        .filter(|text| {
+                            !text.is_empty()
+                                && text.bytes().all(|b| b.is_ascii_digit())
+                                && (text.len() == 1 || !text.starts_with('0'))
+                        })
                         .and_then(|text| text.parse().ok())
                         .filter(|value| (250..=60_000).contains(value))
                         .ok_or("--interval-ms must be an integer in 250..60000")?;

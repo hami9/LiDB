@@ -743,3 +743,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-percent-format` from `main` (release `v0.0.63`), targeting patch release `v0.0.64`.
 - CPU busy display capped below 100 unless truly full.
+
+## 2026-12-31 — Interval format
+
+- Branch: `fix-interval-format` from `main` (release `v0.0.64`), targeting patch release `v0.0.65`.
+- `--interval-ms` plain digits only.

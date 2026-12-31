@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- The interval option takes plain digits only, no sign or leading zero.
+
 - CPU busy below 100 no longer rounds up to 100.0.
 
 - Sizes just below the next unit promote instead of printing 1024.0.
