@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Interface names are limited to the kernel maximum of 15 characters.
+
 - The interval option takes plain digits only, no sign or leading zero.
 
 - CPU busy below 100 no longer rounds up to 100.0.

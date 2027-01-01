@@ -21,7 +21,8 @@ pub const MAX_NETWORK_ROUTES: usize = 1_024;
 pub const MAX_NETWORK_SOCKETS: usize = 2_048;
 
 /// Maximum characters accepted for a network interface name (standard Linux IFNAMSIZ limit).
-pub const MAX_INTERFACE_NAME_CHARS: usize = 16;
+/// Kernel interface names fit IFNAMSIZ (16) including the NUL, so 15 chars.
+pub const MAX_INTERFACE_NAME_CHARS: usize = 15;
 
 /// Maximum characters accepted for a network namespace identifier.
 pub const MAX_NAMESPACE_NAME_CHARS: usize = 64;

@@ -748,3 +748,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-interval-format` from `main` (release `v0.0.64`), targeting patch release `v0.0.65`.
 - `--interval-ms` plain digits only.
+
+## 2026-12-31 — Name limit
+
+- Branch: `fix-name-limit` from `main` (release `v0.0.65`), targeting patch release `v0.0.66`.
+- Interface name limit 15, matching IFNAMSIZ.
