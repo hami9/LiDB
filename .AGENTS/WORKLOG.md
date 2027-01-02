@@ -753,3 +753,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-name-limit` from `main` (release `v0.0.65`), targeting patch release `v0.0.66`.
 - Interface name limit 15, matching IFNAMSIZ.
+
+## 2027-01-02 — TCP state
+
+- Branch: `fix-tcp-state` from `main` (release `v0.0.66`), targeting patch release `v0.0.67`.
+- Kernel state 12 mapped to NewSynRecv.
