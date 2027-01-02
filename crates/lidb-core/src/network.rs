@@ -524,6 +524,8 @@ pub enum SocketState {
     Listen,
     /// Both sides closed concurrently.
     Closing,
+    /// New SYN received; request socket not yet accepted.
+    NewSynRecv,
     /// Protocol state could not be determined.
     Unknown,
 }
@@ -544,6 +546,7 @@ impl SocketState {
             9 => Self::LastAck,
             10 => Self::Listen,
             11 => Self::Closing,
+            12 => Self::NewSynRecv,
             _ => Self::Unknown,
         }
     }
@@ -581,6 +584,7 @@ impl SocketState {
             Self::LastAck => "last_ack",
             Self::Listen => "listen",
             Self::Closing => "closing",
+            Self::NewSynRecv => "new_syn_recv",
             Self::Unknown => "unknown",
         }
     }
