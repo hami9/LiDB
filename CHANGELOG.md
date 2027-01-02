@@ -14,6 +14,8 @@ All notable changes will be documented here, following [Keep a Changelog](https:
 
 ### Fixed
 
+- Updated signal-hook to 0.4.7.
+
 - TCP state 12 is reported as new_syn_recv instead of unknown.
 
 - Interface names are limited to the kernel maximum of 15 characters.
