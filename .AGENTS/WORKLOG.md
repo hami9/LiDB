@@ -758,3 +758,8 @@ Next action: review/integrate the tested public Core PR, then select one focused
 
 - Branch: `fix-tcp-state` from `main` (release `v0.0.66`), targeting patch release `v0.0.67`.
 - Kernel state 12 mapped to NewSynRecv.
+
+## 2027-01-02 — Signal hook
+
+- Branch: `update-signal-hook` from `main` (release `v0.0.67`), targeting patch release `v0.0.68`.
+- signal-hook 0.4.6 to 0.4.7, same as Dependabot PR #121 which could not merge.
